@@ -141,7 +141,7 @@ test("Baileys sticker downloads avoid obsolete hosts and preserve other URLs", a
 	}
 });
 
-test("Baileys rc14 carries WA2DC Android browser patch", () => {
+test("Baileys carries WA2DC Android browser patch", () => {
 	assert.equal(typeof Browsers.android, "function");
 	assert.deepEqual(Browsers.android("13"), ["13", "Android", ""]);
 
@@ -158,7 +158,20 @@ test("Baileys rc14 carries WA2DC Android browser patch", () => {
 	);
 });
 
-test("Baileys rc14 waits for initial sync on reconnects", () => {
+test("Baileys advertises the Windows hybrid subplatform for desktop history sync", () => {
+	const payload = generateLoginNode("12345:1@s.whatsapp.net", {
+		browser: Browsers.windows("Desktop"),
+		countryCode: "US",
+		version: [2, 3000, 0],
+		syncFullHistory: true,
+	});
+	assert.equal(
+		payload.webInfo.webSubPlatform,
+		proto.ClientPayload.WebInfo.WebSubPlatform.WIN_HYBRID,
+	);
+});
+
+test("Baileys waits for initial sync on reconnects", () => {
 	const chatsSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/chats.js",
 		"utf8",
@@ -174,7 +187,7 @@ test("Baileys rc14 waits for initial sync on reconnects", () => {
 	);
 });
 
-test("Baileys rc14 skips startup buffering when history sync is disabled", () => {
+test("Baileys skips startup buffering when history sync is disabled", () => {
 	const socketSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/socket.js",
 		"utf8",
@@ -208,7 +221,7 @@ test("Baileys rc14 skips startup buffering when history sync is disabled", () =>
 	assert.doesNotMatch(chatsSource, /setTimeout\(\(\) => ev\.flush\(\), 0\)/u);
 });
 
-test("Baileys rc14 logs summarized own LID migration probes", () => {
+test("Baileys logs summarized own LID migration probes", () => {
 	const socketSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/socket.js",
 		"utf8",
@@ -224,7 +237,7 @@ test("Baileys rc14 logs summarized own LID migration probes", () => {
 	);
 });
 
-test("Baileys rc14 tctoken prune is bounded during startup", () => {
+test("Baileys tctoken prune is bounded during startup", () => {
 	const messagesRecvSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
 		"utf8",
@@ -243,7 +256,7 @@ test("Baileys rc14 tctoken prune is bounded during startup", () => {
 	);
 });
 
-test("Baileys rc14 preserves delivered receipts while WA2DC stays unavailable", () => {
+test("Baileys preserves delivered receipts while WA2DC stays unavailable", () => {
 	const messagesRecvSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
 		"utf8",
@@ -263,7 +276,7 @@ test("Baileys rc14 preserves delivered receipts while WA2DC stays unavailable", 
 	);
 });
 
-test("Baileys rc14 notification ack tolerates pre-auth pairing notifications", () => {
+test("Baileys notification ack tolerates pre-auth pairing notifications", () => {
 	const messagesRecvSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
 		"utf8",
@@ -290,7 +303,7 @@ test("Baileys leaves newsletter live updates to the bridge socket listener", () 
 	);
 });
 
-test("Baileys rc14 skips incomplete link code pairing notifications safely", () => {
+test("Baileys skips incomplete link code pairing notifications safely", () => {
 	const messagesRecvSource = fs.readFileSync(
 		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
 		"utf8",

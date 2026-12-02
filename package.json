@@ -1,6 +1,6 @@
 {
 	"name": "wa2dc",
-	"version": "2.6.1",
+	"version": "2.6.2-beta.1",
 	"description": "WhatsAppToDiscord is a Discord bot that uses WhatsApp Web as a bridge between Discord and WhatsApp",
 	"type": "module",
 	"main": "src/runner.js",
@@ -37,7 +37,7 @@
 		"node": "^24.22.1 || >=26.12.1"
 	},
 	"dependencies": {
-		"@whiskeysockets/baileys": "7.0.0-rc14",
+		"@whiskeysockets/baileys": "7.0.0",
 		"canvas": "^3.2.3",
 		"discord.js": "^14.25.1",
 		"jsdom": "^30.0.1",

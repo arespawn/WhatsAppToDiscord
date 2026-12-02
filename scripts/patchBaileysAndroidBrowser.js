@@ -504,15 +504,9 @@ import { Boom }`,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
-		before: `    // Fallback host: explicit opt > host parsed from \`url\` > DEF_MEDIA_HOST.
-    // Lets us honor a non-default host carried by the proto without forcing callers to thread it through.
-    const fallbackHost = opts.host ?? extractHost(url);`,
-		after: `    // Web/Desktop stickers may carry obsolete URL hosts alongside a valid directPath.
-    // Preserve explicit overrides and other media hosts.
-    const urlHost = extractHost(url);
-    const fallbackHost = opts.host ?? (
-        urlHost === 'a.whatsapp.net' || urlHost === 'web.whatsapp.net' ? DEF_MEDIA_HOST : urlHost
-    );`,
+		before: "return host === PLACEHOLDER_MEDIA_HOST ? undefined : host;",
+		after:
+			"return host === PLACEHOLDER_MEDIA_HOST || host === 'web.whatsapp.net' ? undefined : host;",
 	},
 	{
 		file: "lib/Utils/browser-utils.js",
@@ -725,9 +719,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.0.0-rc14") {
+	if (packageJson.version !== "7.0.0") {
 		throw new Error(
-			`Baileys Android browser patch expects 7.0.0-rc14, found ${packageJson.version}`,
+			`Baileys Android browser patch expects 7.0.0, found ${packageJson.version}`,
 		);
 	}
 

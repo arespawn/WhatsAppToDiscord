@@ -101,12 +101,12 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.0.0-rc14` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository currently pins Baileys `7.0.0` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The current patch set covers:
 
 - newsletter image/video upload endpoints, thumbnail metadata, media attributes, and bounded retry-safe upload handles (upstream PRs [#2434](https://github.com/WhiskeySockets/Baileys/pull/2434) and [#2836](https://github.com/WhiskeySockets/Baileys/pull/2836))
-- obsolete WhatsApp Web/Desktop media-host fallback for direct-path downloads
+- direct-path download fallback for `web.whatsapp.net`, extending the upstream `a.whatsapp.net` placeholder check while preserving explicit host overrides and URL-only downloads
 - media HTTP abort-signal forwarding, unused error-body cancellation, and decrypt/HTTP stream cleanup in both directions
 - Android browser-profile support
 - disabled-history startup buffering and receipt behavior while unavailable

@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 
 test("Baileys acknowledges live, queued, and ignored top-level statuses", async (t) => {
-	// Exercise rc14's receive socket and offline queue with an in-memory transport.
+	// Exercise the Baileys receive socket and offline queue with an in-memory transport.
 	const hook = registerHooks({
 		resolve(specifier, context, nextResolve) {
 			if (

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.2-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.1...v2.6.2-beta.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** upgrade WhatsApp transport to Baileys 7.0.0 ([#369](https://github.com/arespawn/WhatsAppToDiscord/issues/369)) ([857977e](https://github.com/arespawn/WhatsAppToDiscord/commit/857977ed707d8258ab38fc4d71ad397551335895))
+
 ## [2.6.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.0...v2.6.1) (2026-11-27)
 
 ### Bug Fixes

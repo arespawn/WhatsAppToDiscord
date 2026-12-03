@@ -1,11 +1,13 @@
 # Changelog
 
-## [2.6.3](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.3-beta.1...v2.6.3) (2026-12-03)
+## [2.6.3](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.2...v2.6.3) (2026-12-03)
 
+### Bug Fixes
 
-### Miscellaneous
-
-* **release:** promote v2.6.3 to stable ([b508776](https://github.com/arespawn/WhatsAppToDiscord/commit/b50877641dd227bdb63646f27e06fa339e895780))
+* **deps:** bump jsdom from 30.1.3 to 31.0.1 ([#368](https://github.com/arespawn/WhatsAppToDiscord/issues/368)) ([7fbf786](https://github.com/arespawn/WhatsAppToDiscord/commit/7fbf7867f04173a18c82cdbf9a5d821c2cd25076))
+* **deps:** bump link-preview-js from 5.0.1 to 6.0.0 ([#367](https://github.com/arespawn/WhatsAppToDiscord/issues/367)) ([c8117fe](https://github.com/arespawn/WhatsAppToDiscord/commit/c8117fefc1e45e09336915558e08d6a30deb2d5a))
+* **deps:** bump the npm-minor-patch group across 1 directory with 2 updates ([#371](https://github.com/arespawn/WhatsAppToDiscord/issues/371)) ([16eecba](https://github.com/arespawn/WhatsAppToDiscord/commit/16eecba13a5026b2dea4055ab4bb4893d75af32e))
+* **deps:** update Baileys and patch tar and ws advisories ([#376](https://github.com/arespawn/WhatsAppToDiscord/issues/376)) ([fa118b8](https://github.com/arespawn/WhatsAppToDiscord/commit/fa118b86b403ac4f23e8e53dfb0ae389bb91d35a))
 
 ## [2.6.3-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.2...v2.6.3-beta.1) (2026-12-03)
 

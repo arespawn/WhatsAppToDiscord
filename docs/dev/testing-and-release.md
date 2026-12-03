@@ -101,7 +101,7 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.0.0` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository currently pins Baileys `7.0.1` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The current patch set covers:
 
@@ -111,7 +111,7 @@ The current patch set covers:
 - Android browser-profile support
 - disabled-history startup buffering and receipt behavior while unavailable
 - pre-auth notification acknowledgements, incomplete link-code pairing notices, and companion registration QR refresh
-- live and offline top-level status acknowledgments ([upstream PR #2883](https://github.com/WhiskeySockets/Baileys/pull/2883))
+- acknowledgement-only handling for live and queued top-level statuses, using the single listener added in [upstream PR #2958](https://github.com/WhiskeySockets/Baileys/pull/2958)
 - LID migration probes
 - bounded tctoken indexing/pruning
 

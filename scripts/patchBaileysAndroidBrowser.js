@@ -620,7 +620,7 @@ import { Boom }`,
                 default:
                     logger.warn({ node, child }, 'Unknown newsletter notification child');`,
 	},
-	// Backport WhiskeySockets/Baileys#2883 for top-level status stanzas.
+	// Keep WA2DC’s acknowledgement-only status handling on the upstream listener.
 	{
 		file: "lib/Socket/messages-recv.js",
 		before:
@@ -642,12 +642,10 @@ import { Boom }`,
 	},
 	{
 		file: "lib/Socket/messages-recv.js",
-		before: "    ws.on('CB:ack,class:message', (node) => {",
-		after: `    ws.on('CB:status', async (node) => {
-        await processNode('status', node, 'acking status stanza', handleStatus)
-            .catch(error => onUnexpectedError(error, 'acking status stanza'));
-    });
-    ws.on('CB:ack,class:message', (node) => {`,
+		before:
+			"        await processNode('message', node, 'processing status', handleMessage);",
+		after: `        await processNode('status', node, 'acking status stanza', handleStatus)
+            .catch(error => onUnexpectedError(error, 'acking status stanza'));`,
 	},
 	{
 		file: "lib/Socket/messages-recv.js",
@@ -719,9 +717,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.0.0") {
+	if (packageJson.version !== "7.0.1") {
 		throw new Error(
-			`Baileys Android browser patch expects 7.0.0, found ${packageJson.version}`,
+			`Baileys Android browser patch expects 7.0.1, found ${packageJson.version}`,
 		);
 	}
 

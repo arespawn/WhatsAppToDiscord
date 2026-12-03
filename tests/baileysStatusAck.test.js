@@ -42,6 +42,7 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 			},
 		},
 	});
+	assert.equal(ws.listenerCount("CB:status"), 1);
 	const attrs = { from: "group@g.us", participant: "test@lid", type: "media" };
 	for (const extra of [
 		{ id: "live" },

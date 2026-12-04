@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.4](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.4-beta.1...v2.6.4) (2026-12-04)
+
+
+### Miscellaneous
+
+* **release:** promote v2.6.4 to stable ([#382](https://github.com/arespawn/WhatsAppToDiscord/issues/382)) ([fe631de](https://github.com/arespawn/WhatsAppToDiscord/commit/fe631de2aa51e4cbbe298f42f2d769132fb064be))
+
 ## [2.6.4-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.3...v2.6.4-beta.1) (2026-12-04)
 
 

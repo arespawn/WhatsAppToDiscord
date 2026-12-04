@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.4-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.3...v2.6.4-beta.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** pick up the Baileys 7.0.2 security fixes ([#380](https://github.com/arespawn/WhatsAppToDiscord/issues/380)) ([783a8a4](https://github.com/arespawn/WhatsAppToDiscord/commit/783a8a499f61d07f5a37ac78a2169b325c74608d))
+
 ## [2.6.3](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.2...v2.6.3) (2026-12-03)
 
 ### Bug Fixes

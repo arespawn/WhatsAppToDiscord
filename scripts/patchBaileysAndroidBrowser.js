@@ -504,69 +504,9 @@ import { Boom }`,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
-		before: "return host === PLACEHOLDER_MEDIA_HOST ? undefined : host;",
+		before: "return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(",
 		after:
-			"return host === PLACEHOLDER_MEDIA_HOST || host === 'web.whatsapp.net' ? undefined : host;",
-	},
-	{
-		file: "lib/Utils/browser-utils.js",
-		before:
-			"    windows: browser => ['Windows', browser, '10.0.22631'],\n" +
-			"    /** The appropriate browser based on your OS & release */",
-		after:
-			"    windows: browser => ['Windows', browser, '10.0.22631'],\n" +
-			"    android: browser => [browser, 'Android', ''],\n" +
-			"    /** The appropriate browser based on your OS & release */",
-	},
-	{
-		file: "lib/Types/index.d.ts",
-		before:
-			"    windows(browser: string): [string, string, string];\n" +
-			"    appropriate(browser: string): [string, string, string];",
-		after:
-			"    windows(browser: string): [string, string, string];\n" +
-			"    android(browser: string): [string, string, string];\n" +
-			"    appropriate(browser: string): [string, string, string];",
-	},
-	{
-		file: "lib/Utils/validate-connection.js",
-		before: "        platform: proto.ClientPayload.UserAgent.Platform.WEB,",
-		after:
-			"        platform: config.browser[1].toLocaleLowerCase().includes('android')\n" +
-			"            ? proto.ClientPayload.UserAgent.Platform.ANDROID\n" +
-			"            : proto.ClientPayload.UserAgent.Platform.WEB,",
-	},
-	{
-		file: "lib/Utils/validate-connection.js",
-		before: "    payload.webInfo = getWebInfo(config);",
-		after:
-			"    if (!config.browser[1].toLocaleLowerCase().includes('android')) {\n" +
-			"        payload.webInfo = getWebInfo(config);\n" +
-			"    }",
-	},
-	{
-		file: "lib/Utils/validate-connection.js",
-		before:
-			"const getPlatformType = (platform) => {\n" +
-			"    const platformType = platform.toUpperCase();\n" +
-			"    return (proto.DeviceProps.PlatformType[platformType] ||",
-		after:
-			"const getPlatformType = (platform) => {\n" +
-			"    const platformType = platform.toUpperCase();\n" +
-			"    if (platformType === 'ANDROID') {\n" +
-			"        return proto.DeviceProps.PlatformType.ANDROID_PHONE;\n" +
-			"    }\n" +
-			"    return (proto.DeviceProps.PlatformType[platformType] ||",
-	},
-	{
-		file: "lib/Socket/socket.js",
-		marker: "Using the Android browser is experimental",
-		before: "    const syncDisabled =",
-		after:
-			"    if (browser[1].toLocaleLowerCase().includes('android')) {\n" +
-			"        logger.warn('\\u26a0\\ufe0f Using the Android browser is experimental and may lead to unexpected behavior. Use at your own risk.');\n" +
-			"    }\n" +
-			"    const syncDisabled =",
+			"return hostname !== PLACEHOLDER_MEDIA_HOST && hostname !== 'web.whatsapp.net' && hostname.endsWith(",
 	},
 	{
 		file: "lib/Socket/chats.js",
@@ -674,29 +614,10 @@ import { Boom }`,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
-		before: "import { Readable, Transform } from 'stream';",
-		after: "import { pipeline, Readable, Transform } from 'stream';",
-	},
-	{
-		file: "lib/Utils/messages-media.js",
-		before: `        dispatcher: options.dispatcher,
-        method: 'GET',`,
-		after: `        dispatcher: options.dispatcher,
-        signal: options.signal,
-        method: 'GET',`,
-	},
-	{
-		file: "lib/Utils/messages-media.js",
 		before: `        throw new Boom(\`Failed to fetch stream from \${url}\`, { statusCode: response.status, data: { url } });`,
 		after: `        if (response.body instanceof Readable) response.body.destroy();
         else await response.body?.cancel().catch(() => {});
         throw new Boom(\`Failed to fetch stream from \${url}\`, { statusCode: response.status, data: { url } });`,
-	},
-	{
-		file: "lib/Utils/messages-media.js",
-		before: "    return fetched.pipe(output, { end: true });",
-		after: `    pipeline(fetched, output, () => {});
-    return output;`,
 	},
 ];
 
@@ -707,7 +628,7 @@ const replaceOnce = async ({ file, marker, before, after }) => {
 		return false;
 	}
 	if (!content.includes(before)) {
-		throw new Error(`Could not apply Baileys Android browser patch to ${file}`);
+		throw new Error(`Could not apply Baileys compatibility patch to ${file}`);
 	}
 	await fs.writeFile(target, content.replace(before, after));
 	return true;
@@ -717,9 +638,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.0.1") {
+	if (packageJson.version !== "7.0.2") {
 		throw new Error(
-			`Baileys Android browser patch expects 7.0.1, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.0.2, found ${packageJson.version}`,
 		);
 	}
 
@@ -732,9 +653,9 @@ const main = async () => {
 
 	if (changed.length > 0) {
 		console.log(
-			`Applied Baileys PR 2201 Android browser patch to ${[
-				...new Set(changed),
-			].join(", ")}`,
+			`Applied Baileys compatibility patches to ${[...new Set(changed)].join(
+				", ",
+			)}`,
 		);
 	}
 };

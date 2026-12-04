@@ -1,25 +1,17 @@
 import assert from "node:assert/strict";
-import { createCipheriv } from "node:crypto";
 import test from "node:test";
 
 import {
 	downloadContentFromMessage,
 	getHttpStream,
-	getMediaKeys,
 } from "@whiskeysockets/baileys";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
-const mediaKey = Buffer.alloc(32, 7);
-const encrypt = async (plaintext, type = "video") => {
-	const { cipherKey, iv } = await getMediaKeys(mediaKey, type);
-	const cipher = createCipheriv("aes-256-cbc", cipherKey, iv);
-	return Buffer.concat([
-		cipher.update(plaintext),
-		cipher.final(),
-		Buffer.alloc(10),
-	]);
-};
+import {
+	encryptTestMedia,
+	mediaKey,
+} from "./helpers/encryptWhatsAppTestMedia.js";
 
 test("Baileys forwards cancellation to pending media HTTP requests", async (t) => {
 	const controller = new AbortController();
@@ -33,7 +25,7 @@ test("Baileys forwards cancellation to pending media HTTP requests", async (t) =
 			),
 		);
 	});
-	const result = getHttpStream("https://example.test/media", {
+	const result = getHttpStream("https://mmg.whatsapp.net/media", {
 		signal: controller.signal,
 	});
 	controller.abort(new Error("synthetic media cancellation"));
@@ -44,7 +36,7 @@ test("destroying a decrypted media stream cancels its HTTP source", {
 	timeout: 3000,
 }, async (t) => {
 	const cancelled = Promise.withResolvers();
-	const encrypted = await encrypt(Buffer.alloc(256, 1));
+	const encrypted = await encryptTestMedia(Buffer.alloc(256, 1), "video");
 	t.mock.method(
 		globalThis,
 		"fetch",
@@ -61,7 +53,7 @@ test("destroying a decrypted media stream cancels its HTTP source", {
 			),
 	);
 	const stream = await downloadContentFromMessage(
-		{ url: "https://example.test/media", mediaKey },
+		{ url: "https://mmg.whatsapp.net/media", mediaKey },
 		"video",
 	);
 	stream.destroy();
@@ -83,7 +75,7 @@ test("media HTTP read failures reach the decrypt stream consumer and error respo
 			),
 	);
 	const stream = await downloadContentFromMessage(
-		{ url: "https://example.test/media", mediaKey },
+		{ url: "https://mmg.whatsapp.net/media", mediaKey },
 		"video",
 	);
 	await assert.rejects(async () => {
@@ -105,7 +97,7 @@ test("media HTTP read failures reach the decrypt stream consumer and error respo
 			),
 	);
 	await assert.rejects(
-		getHttpStream("https://example.test/media"),
+		getHttpStream("https://mmg.whatsapp.net/media"),
 		/Failed to fetch stream/,
 	);
 	assert.equal(cancelled, true);
@@ -120,7 +112,7 @@ test("GIF and MP3 input overflows preserve the large-file and local-download fal
 	});
 	state.waClient = { updateMediaMessage: async () => {} };
 	for (const type of ["video", "audio"]) {
-		const encrypted = await encrypt(Buffer.alloc(64, 1), type);
+		const encrypted = await encryptTestMedia(Buffer.alloc(64, 1), type);
 		t.mock.method(globalThis, "fetch", async (_, options) => {
 			assert.ok(options.signal instanceof AbortSignal);
 			return new Response(encrypted);
@@ -137,7 +129,7 @@ test("GIF and MP3 input overflows preserve the large-file and local-download fal
 				message: {
 					[`${type}Message`]: {
 						fileLength: 1,
-						url: "https://example.test/media",
+						url: "https://mmg.whatsapp.net/media",
 						mimetype: type === "video" ? "video/mp4" : "audio/ogg",
 						gifPlayback: true,
 						mediaKey,

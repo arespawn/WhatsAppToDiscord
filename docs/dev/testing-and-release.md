@@ -101,14 +101,13 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.0.1` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository currently pins Baileys `7.0.2` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The current patch set covers:
 
 - newsletter image/video upload endpoints, thumbnail metadata, media attributes, and bounded retry-safe upload handles (upstream PRs [#2434](https://github.com/WhiskeySockets/Baileys/pull/2434) and [#2836](https://github.com/WhiskeySockets/Baileys/pull/2836))
-- direct-path download fallback for `web.whatsapp.net`, extending the upstream `a.whatsapp.net` placeholder check while preserving explicit host overrides and URL-only downloads
-- media HTTP abort-signal forwarding, unused error-body cancellation, and decrypt/HTTP stream cleanup in both directions
-- Android browser-profile support
+- direct-path download fallback for `web.whatsapp.net`, extending the upstream `a.whatsapp.net` placeholder check while preserving explicit host overrides and trusted WhatsApp media URLs
+- cancellation of unused media HTTP error bodies (upstream handles abort signals, stream teardown, and full-download integrity verification)
 - disabled-history startup buffering and receipt behavior while unavailable
 - pre-auth notification acknowledgements, incomplete link-code pairing notices, and companion registration QR refresh
 - acknowledgement-only handling for live and queued top-level statuses, using the single listener added in [upstream PR #2958](https://github.com/WhiskeySockets/Baileys/pull/2958)
@@ -116,6 +115,8 @@ The current patch set covers:
 - bounded tctoken indexing/pruning
 
 QR registration refresh follows [upstream PR #2765](https://github.com/WhiskeySockets/Baileys/pull/2765): rotate the advertisement secret only for an unpaired QR session, persist it through `creds.update`, and re-render the current reference without advancing refs or resetting the timer. Never log pairing secrets or raw notification nodes.
+
+Baileys 7.0.2 includes Android browser-profile support. Keep the existing browser-profile tests when updating this dependency.
 
 Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatestBaileysVersion()`. Keep the associated pairing regression tests and upstream issue references current when the pinned Baileys version changes.
 

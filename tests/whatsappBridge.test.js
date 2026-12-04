@@ -199,7 +199,10 @@ const setupWhatsAppHarness = async ({
 
 		const fakeClient = new FakeWhatsAppClient();
 		setClientFactoryOverrides({
-			createWhatsAppClient: () => fakeClient,
+			createWhatsAppClient: (config) => {
+				fakeClient.getStoredMessage = config.getMessage;
+				return fakeClient;
+			},
 			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
 		});
 
@@ -257,6 +260,35 @@ const setupWhatsAppHarness = async ({
 		throw err;
 	}
 };
+
+test("Baileys retrieves only confirmed outgoing messages from the requested chat or its mapped alias", async (t) => {
+	const { fakeClient, cleanup } = await setupWhatsAppHarness();
+	t.after(cleanup);
+	const remoteJid = "555@s.whatsapp.net";
+	const lid = "123@lid";
+	utils.whatsapp.hydrateJidPair = async (jid) =>
+		jid === lid ? [remoteJid, lid] : [jid];
+	const key = { remoteJid, id: "retry-lookup", fromMe: true };
+	const message = { conversation: "test message" };
+	for (const fromMe of [false, undefined, true]) {
+		messageStore.set({ key: { ...key, fromMe }, message });
+		assert.deepEqual(
+			await fakeClient.getStoredMessage({ ...key, remoteJid: lid }),
+			fromMe === true ? message : null,
+		);
+	}
+	for (const fromMe of [false, undefined]) {
+		assert.equal(await fakeClient.getStoredMessage({ ...key, fromMe }), null);
+	}
+	assert.equal(
+		await fakeClient.getStoredMessage({
+			...key,
+			remoteJid: "group@g.us",
+			participant: remoteJid,
+		}),
+		null,
+	);
+});
 
 test("WhatsApp message emits Discord event", async () => {
 	const harness = await setupWhatsAppHarness();

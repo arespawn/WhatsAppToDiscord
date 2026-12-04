@@ -3182,13 +3182,13 @@ const connectToWhatsApp = async (retry = 1) => {
 		cachedGroupMetadata: async (jid) =>
 			groupMetadataCache.get(utils.whatsapp.formatJid(jid)),
 		getMessage: async (key) => {
+			if (key?.fromMe !== true || !key.remoteJid || !key.id) return null;
+			// A group participant is not an alias for the chat that requested a retry.
 			const stored = await getStoredMessageWithJidFallback({
-				...key,
-				remoteJid: utils.whatsapp.formatJid(key?.remoteJid),
+				id: key.id,
+				remoteJid: key.remoteJid,
 			});
-			if (!stored) return null;
-
-			return stored.message || stored;
+			return stored?.key?.fromMe === true ? stored.message : null;
 		},
 		browser: currentWhatsAppBrowser,
 	});

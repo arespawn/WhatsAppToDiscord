@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import {
-	Browsers,
-	downloadMediaMessage,
-	getMediaKeys,
-	proto,
-} from "@whiskeysockets/baileys";
+import { Browsers, downloadMediaMessage, proto } from "@whiskeysockets/baileys";
 import { generateLoginNode } from "@whiskeysockets/baileys/lib/Utils/validate-connection.js";
+
+import {
+	encryptTestMedia,
+	mediaKey,
+} from "./helpers/encryptWhatsAppTestMedia.js";
 
 test("QR registration refresh rotates the secret without consuming refs or changing timers", async () => {
 	const source = fs.readFileSync(
@@ -97,29 +97,22 @@ test("QR registration refresh rotates the secret without consuming refs or chang
 	assert.equal(creds.advSecretKey, lastSecret);
 });
 
-test("Baileys sticker downloads avoid obsolete hosts and preserve other URLs", async (t) => {
-	const mediaKey = Buffer.alloc(32, 7);
+test("Baileys sticker downloads use trusted hosts and authenticated media", async (t) => {
 	const plaintext = Buffer.from("synthetic sticker bytes");
-	const { cipherKey, iv } = await getMediaKeys(mediaKey, "sticker");
-	const cipher = createCipheriv("aes-256-cbc", cipherKey, iv);
-	const encrypted = Buffer.concat([
-		cipher.update(plaintext),
-		cipher.final(),
-		Buffer.alloc(10),
-	]);
+	const encrypted = await encryptTestMedia(plaintext, "sticker");
 	const directPath = "/synthetic-sticker.enc";
 	const cases = [
 		["https://a.whatsapp.net/old", directPath, {}, "mmg.whatsapp.net"],
 		["https://web.whatsapp.net", directPath, {}, "mmg.whatsapp.net"],
 		["https://mmg.whatsapp.net/old", directPath, {}, "mmg.whatsapp.net"],
-		["https://custom.example/old", directPath, {}, "custom.example"],
+		["https://custom.example/old", directPath, {}, "mmg.whatsapp.net"],
 		[
 			"https://a.whatsapp.net/old",
 			directPath,
 			{ host: "override.example" },
 			"override.example",
 		],
-		["https://a.whatsapp.net/url-only", undefined, {}, "a.whatsapp.net"],
+		["https://mmg.whatsapp.net/url-only", undefined, {}, "mmg.whatsapp.net"],
 	];
 	let requestedUrl;
 	t.mock.method(globalThis, "fetch", async (url) => {
@@ -141,7 +134,7 @@ test("Baileys sticker downloads avoid obsolete hosts and preserve other URLs", a
 	}
 });
 
-test("Baileys carries WA2DC Android browser patch", () => {
+test("Baileys supports the WA2DC Android browser profile", () => {
 	assert.equal(typeof Browsers.android, "function");
 	assert.deepEqual(Browsers.android("13"), ["13", "Android", ""]);
 

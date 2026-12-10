@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.5-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.4...v2.6.5-beta.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** bump actions/setup-node ([#386](https://github.com/arespawn/WhatsAppToDiscord/issues/386)) ([d9dfd97](https://github.com/arespawn/WhatsAppToDiscord/commit/d9dfd97762559e157e3c6c31954933d1d60181b0))
+* **deps:** bump the npm-minor-patch group with 4 updates ([#385](https://github.com/arespawn/WhatsAppToDiscord/issues/385)) ([093a82f](https://github.com/arespawn/WhatsAppToDiscord/commit/093a82fd030f0e36890ab7d289fd92068d3d3f00))
+* **deps:** move the bridge to Baileys 7.2.0 ([#388](https://github.com/arespawn/WhatsAppToDiscord/issues/388)) ([6c663ea](https://github.com/arespawn/WhatsAppToDiscord/commit/6c663eac91cdd20f96e99ce74ec23a4cabd72283))
+
 ## [2.6.4](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.3...v2.6.4) (2026-12-04)
 
 ### Bug Fixes

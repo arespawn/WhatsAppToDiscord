@@ -14,7 +14,7 @@ Mirrored events must not bounce indefinitely between transports. Preserve and ex
 - bounded bidirectional recent-message mappings in `state.lastMessages`; repeated writes refresh existing keys without consuming additional capacity, and album mappings may retain several WhatsApp IDs pointing to one Discord message
 - TTL message payloads in `src/messageStore.js`
 
-For Baileys retries, return a stored payload only when the requested and stored keys both identify an outgoing message. Look it up in the requested chat or its mapped PN/LID alias. Poll and history lookups can still read incoming messages.
+For Baileys retries, return a stored payload only when the requested and stored keys both identify an outgoing message. Look it up in the requested chat or its mapped PN/LID alias. Baileys 7.2 gates resend on fromMe. Its shared lookup also serves incoming message secrets, so require an explicit direction matching the stored key for either direction.
 
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 

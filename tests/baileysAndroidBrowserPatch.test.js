@@ -4,8 +4,8 @@ import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { Browsers, downloadMediaMessage, proto } from "@whiskeysockets/baileys";
-import { generateLoginNode } from "@whiskeysockets/baileys/lib/Utils/validate-connection.js";
+import { Browsers, downloadMediaMessage, proto } from "baileys";
+import { generateLoginNode } from "baileys/lib/Utils/validate-connection.js";
 
 import {
 	encryptTestMedia,
@@ -14,7 +14,7 @@ import {
 
 test("QR registration refresh rotates the secret without consuming refs or changing timers", async () => {
 	const source = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/socket.js",
+		"node_modules/baileys/lib/Socket/socket.js",
 		"utf8",
 	);
 	const handlers = new Map();
@@ -31,6 +31,7 @@ test("QR registration refresh rotates the secret without consuming refs or chang
 	};
 	const context = {
 		ws,
+		logger: { debug() {}, warn() {}, info() {} },
 		creds,
 		Buffer,
 		randomBytes,
@@ -49,14 +50,13 @@ test("QR registration refresh rotates the secret without consuming refs or chang
 		end: () => assert.fail("refresh exhausted QR refs"),
 	};
 	vm.runInNewContext(
-		`let qrTimer;\n${source.slice(source.indexOf("    let refreshPairingQR;"), source.indexOf("    // device paired for the first time"))}`,
+		`let qrTimer, refreshPairingQR;\n${source.slice(source.indexOf("    // QR gen"), source.indexOf("    // device paired for the first time"))}`,
 		context,
 	);
 	const refresh = handlers.get("CB:notification,type:companion_reg_refresh");
 	const notification = (tag) => ({ content: [{ tag }] });
 	const originalSecret = creds.advSecretKey;
-	refresh(notification("companion_reg_refresh"));
-	assert.equal(creds.advSecretKey, originalSecret);
+
 	await handlers.get("CB:iq,type:set,pair-device")({
 		attrs: { id: "synthetic" },
 		content: [
@@ -93,8 +93,12 @@ test("QR registration refresh rotates the secret without consuming refs or chang
 	assert.equal(creds.advSecretKey, lastSecret);
 	delete creds.me;
 	ws.isOpen = false;
+	const count = events.length;
 	refresh(notification("companion_reg_refresh"));
-	assert.equal(creds.advSecretKey, lastSecret);
+	assert.equal(
+		events.slice(count).some((event) => event.payload.qr),
+		false,
+	);
 });
 
 test("Baileys sticker downloads use trusted hosts and authenticated media", async (t) => {
@@ -166,7 +170,7 @@ test("Baileys advertises the Windows hybrid subplatform for desktop history sync
 
 test("Baileys waits for initial sync on reconnects", () => {
 	const chatsSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/chats.js",
+		"node_modules/baileys/lib/Socket/chats.js",
 		"utf8",
 	);
 
@@ -182,11 +186,11 @@ test("Baileys waits for initial sync on reconnects", () => {
 
 test("Baileys skips startup buffering when history sync is disabled", () => {
 	const socketSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/socket.js",
+		"node_modules/baileys/lib/Socket/socket.js",
 		"utf8",
 	);
 	const chatsSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/chats.js",
+		"node_modules/baileys/lib/Socket/chats.js",
 		"utf8",
 	);
 
@@ -216,7 +220,7 @@ test("Baileys skips startup buffering when history sync is disabled", () => {
 
 test("Baileys logs summarized own LID migration probes", () => {
 	const socketSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/socket.js",
+		"node_modules/baileys/lib/Socket/socket.js",
 		"utf8",
 	);
 
@@ -232,7 +236,7 @@ test("Baileys logs summarized own LID migration probes", () => {
 
 test("Baileys tctoken prune is bounded during startup", () => {
 	const messagesRecvSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
+		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
 
@@ -251,7 +255,7 @@ test("Baileys tctoken prune is bounded during startup", () => {
 
 test("Baileys preserves delivered receipts while WA2DC stays unavailable", () => {
 	const messagesRecvSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
+		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
 
@@ -265,13 +269,13 @@ test("Baileys preserves delivered receipts while WA2DC stays unavailable", () =>
 	);
 	assert.match(
 		messagesRecvSource,
-		/await sendReceipt\(msg\.key\.remoteJid, participant, \[msg\.key\.id\], type\)/u,
+		/await sendReceipt\(msg\.key\.remoteJid, participant, \[msg\.key\.id\], type,/u,
 	);
 });
 
 test("Baileys notification ack tolerates pre-auth pairing notifications", () => {
 	const messagesRecvSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
+		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
 
@@ -287,7 +291,7 @@ test("Baileys notification ack tolerates pre-auth pairing notifications", () => 
 
 test("Baileys leaves newsletter live updates to the bridge socket listener", () => {
 	const source = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
+		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
 	assert.match(
@@ -298,7 +302,7 @@ test("Baileys leaves newsletter live updates to the bridge socket listener", () 
 
 test("Baileys skips incomplete link code pairing notifications safely", () => {
 	const messagesRecvSource = fs.readFileSync(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js",
+		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
 	const guardStart = messagesRecvSource.indexOf(

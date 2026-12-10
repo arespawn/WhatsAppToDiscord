@@ -9,7 +9,8 @@ import * as tar from "tar";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
-test("packaged updater installs the matching runtime sidecar archive", async () => {
+test("packaged updater installs the matching runtime sidecar archive", async (t) => {
+	t.mock.method(os, "platform", () => "linux");
 	const tempDir = await fsPromises.mkdtemp(
 		path.join(os.tmpdir(), "wa2dc-updater-runtime-"),
 	);
@@ -135,7 +136,8 @@ test("packaged updater installs the matching runtime sidecar archive", async () 
 	}
 });
 
-test("packaged startup bootstraps runtime sidecar when missing", async () => {
+test("packaged startup bootstraps runtime sidecar when missing", async (t) => {
+	t.mock.method(os, "platform", () => "linux");
 	const tempDir = await fsPromises.mkdtemp(
 		path.join(os.tmpdir(), "wa2dc-runtime-bootstrap-"),
 	);

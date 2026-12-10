@@ -19,7 +19,7 @@ Table responsibilities:
 - `meta`: storage/encryption metadata
 - `app_state`: JSON/text values for settings, chat links, contact names, recent message mappings, and last timestamp
 - `auth_creds`: the single serialized Baileys credential record
-- `auth_keys`: serialized Baileys Signal/auth namespaces keyed by logical filename
+- `auth_keys`: serialized Baileys Signal/auth namespaces keyed by logical filename, including 7.2 message secrets. The adapter lists logical IDs for session and secret cleanup without reading their values.
 - `message_store`: TTL-cached message payloads used by edits, polls, pins, newsletter flows, and related lookups
 
 `CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/setavatar` and `/resetavatar`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.

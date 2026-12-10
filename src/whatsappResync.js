@@ -1,8 +1,4 @@
-import {
-	getBinaryNodeChild,
-	getBinaryNodeChildren,
-	jidEncode,
-} from "@whiskeysockets/baileys";
+import { getBinaryNodeChild, getBinaryNodeChildren, jidEncode } from "baileys";
 import state from "./state.js";
 import storage from "./storage.js";
 import utils from "./utils.js";

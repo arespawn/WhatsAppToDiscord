@@ -1,4 +1,4 @@
-import { BufferJSON, initAuthCreds, proto } from "@whiskeysockets/baileys";
+import { BufferJSON, initAuthCreds, proto } from "baileys";
 
 import storage from "../storage.js";
 
@@ -18,6 +18,22 @@ const useSQLiteAuthState = async () => {
 		state: {
 			creds,
 			keys: {
+				async *listIds(type) {
+					const prefix = type + "-";
+					for (const fileKey of await storage.listAuthFileKeys(prefix)) {
+						if (
+							!fileKey.endsWith(".json") ||
+							(type === "sender-key" &&
+								fileKey.startsWith("sender-key-memory-"))
+						)
+							continue;
+						const id = fileKey.slice(prefix.length, -5);
+						if (type === "sender-key") yield id.replaceAll("--", "::");
+						else if (type === "app-state-sync-key")
+							yield id.replaceAll("__", "/");
+						else yield id;
+					}
+				},
 				get: async (type, ids) => {
 					const data = {};
 					if (!Array.isArray(ids) || !ids.length) {

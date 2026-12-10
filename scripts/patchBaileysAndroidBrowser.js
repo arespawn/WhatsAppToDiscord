@@ -1,49 +1,24 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const packageRoot = path.resolve("node_modules", "@whiskeysockets", "baileys");
+const packageRoot = path.resolve("node_modules", "baileys");
 
-const skipInitialBufferBefore = `    let didStartBuffer = false;
-    process.nextTick(() => {
-        if (creds.me?.id) {
-            // start buffering important events
-            // if we're logged in
-            ev.buffer();
-            didStartBuffer = true;
-        }
-        ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined });
-    });`;
+const skipInitialBufferBefore = `            if (creds.me?.id) {
+                // start buffering important events
+                // if we're logged in
+                ev.buffer();
+                didStartBuffer = true;
+            }`;
 
-const skipInitialBufferSyncDisabledAfter = `    let didStartBuffer = false;
-    process.nextTick(() => {
-        if (creds.me?.id && !syncDisabled) {
-            // start buffering important events
-            // if we're logged in
-            ev.buffer();
-            didStartBuffer = true;
-        }
-        else if (creds.me?.id) {
-            logger.info('WA2DC skipped Baileys initial event buffer because history sync is disabled');
-        }
-        ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined });
-    });`;
-
-const skipInitialBufferAfter = `    const wa2dcSkipInitialBuffer = !config.shouldSyncHistoryMessage({
-        syncType: proto.HistorySync.HistorySyncType.RECENT
-    });
-    let didStartBuffer = false;
-    process.nextTick(() => {
-        if (creds.me?.id && !wa2dcSkipInitialBuffer) {
-            // start buffering important events
-            // if we're logged in
-            ev.buffer();
-            didStartBuffer = true;
-        }
-        else if (creds.me?.id) {
-            logger.info('WA2DC skipped Baileys initial event buffer because recent history sync is disabled');
-        }
-        ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined });
-    });`;
+const skipInitialBufferAfter = `            const wa2dcSkipInitialBuffer = !config.shouldSyncHistoryMessage({
+                syncType: proto.HistorySync.HistorySyncType.RECENT
+            });
+            if (creds.me?.id && !wa2dcSkipInitialBuffer) {
+                ev.buffer();
+                didStartBuffer = true;
+            } else if (creds.me?.id) {
+                logger.info('WA2DC skipped Baileys initial event buffer because recent history sync is disabled');
+            }`;
 
 const noDisabledHistoryBufferBefore = `        syncState = SyncState.AwaitingInitialSync;
         logger.info('Connection is now AwaitingInitialSync, buffering events');
@@ -270,18 +245,6 @@ const preserveDeliveredReceiptWhileUnavailableAfter = `                        e
                             // but inbound messages should still acknowledge delivery to the sender.
                         }`;
 
-const toleratePreAuthNotificationAckBefore = `    const sendMessageAck = async (node, errorCode) => {
-        const stanza = buildAckStanza(node, errorCode, authState.creds.me.id);
-        logger.debug({ recv: { tag: node.tag, attrs: node.attrs }, sent: stanza.attrs }, 'sent ack');
-        await sendNode(stanza);
-    };`;
-
-const toleratePreAuthNotificationAckAfter = `    const sendMessageAck = async (node, errorCode) => {
-        const stanza = buildAckStanza(node, errorCode, authState.creds.me?.id);
-        logger.debug({ recv: { tag: node.tag, attrs: node.attrs }, sent: stanza.attrs }, 'sent ack');
-        await sendNode(stanza);
-    };`;
-
 const skipIncompleteLinkCodePairingBefore = `            case 'link_code_companion_reg':
                 const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');
                 const ref = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'));
@@ -314,193 +277,27 @@ const skipIncompleteLinkCodePairingAfter = `            case 'link_code_companio
                 const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(requiredPairingBuffers.link_code_pairing_wrapped_primary_ephemeral_pub);`;
 
 const replacements = [
-	// Backport the QR refresh flow from Baileys PR #2765 without spending another ref.
-	{
-		file: "lib/Socket/socket.js",
-		before: `    // QR gen
-    ws.on('CB:iq,type:set,pair-device', async (stanza) => {`,
-		after: `    let refreshPairingQR;
-    ws.on('CB:notification,type:companion_reg_refresh', (node) => {
-        if (creds.me || !ws.isOpen || !refreshPairingQR) return;
-        if (!getBinaryNodeChild(node, 'companion_reg_refresh') && !getBinaryNodeChild(node, 'pair-device-rotate-qr')) return;
-        creds.advSecretKey = randomBytes(32).toString('base64');
-        ev.emit('creds.update', { advSecretKey: creds.advSecretKey });
-        refreshPairingQR();
-    });
-    // QR gen
-    ws.on('CB:iq,type:set,pair-device', async (stanza) => {`,
-	},
-	{
-		file: "lib/Socket/socket.js",
-		before: `        const advB64 = creds.advSecretKey;`,
-		after: `        let currentPairingRef;
-        refreshPairingQR = () => {
-            const qr = buildPairingQRData(currentPairingRef, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser);
-            ev.emit('connection.update', { qr });
-        };`,
-	},
-	{
-		file: "lib/Socket/socket.js",
-		before: `            const ref = refNode.content.toString('utf-8');
-            const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, advB64, browser);
-            ev.emit('connection.update', { qr });`,
-		after: `            currentPairingRef = refNode.content.toString('utf-8');
-            refreshPairingQR();`,
-	},
-	// Backport newsletter image/video uploads from Baileys PRs #2434 and #2836.
+	// 7.2 owns QR rotation, pre-auth acks and newsletter handle tracking.
+	// Preserve WA2DC's server-generated thumbnail and video transcode requests.
 	{
 		file: "lib/Utils/messages-media.js",
-		before: `export const getWAUploadToServer =`,
-		after: `// Retry-safe, bounded upload handles; never shared with ordinary media caches.
-const newsletterMediaHandles = new Map();
-export const rememberNewsletterMediaHandle = (directPath, handle) => {
-    if (!directPath || !handle) return;
-    newsletterMediaHandles.delete(directPath);
-    newsletterMediaHandles.set(directPath, { handle, expiresAt: Date.now() + 600_000 });
-    if (newsletterMediaHandles.size > 256) newsletterMediaHandles.delete(newsletterMediaHandles.keys().next().value);
-};
-export const getNewsletterMediaHandle = (directPath) => {
-    const entry = newsletterMediaHandles.get(directPath);
-    if (entry?.expiresAt > Date.now()) return entry.handle;
-    newsletterMediaHandles.delete(directPath);
-};
-export const getWAUploadToServer =`,
+		before: `token=\${fileEncSha256B64}\`;`,
+		after: `token=\${fileEncSha256B64}\${newsletter ? '&server_thumb_gen=1' + (mediaType === 'video' ? '&server_transcode=1' : '') : ''}\`;`,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
-		before: `return async (filePath, { mediaType, fileEncSha256B64, timeoutMs }) => {`,
-		after: `return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {`,
-	},
-	{
-		file: "lib/Utils/messages-media.js",
-		before: `const url = \`https://\${hostname}\${MEDIA_PATH_MAP[mediaType]}/\${fileEncSha256B64}?auth=\${auth}&token=\${fileEncSha256B64}\`;`,
-		after: `const mediaPath = newsletter ? \`/newsletter/newsletter-\${mediaType === 'sticker' ? 'image' : mediaType}\` : MEDIA_PATH_MAP[mediaType];
-            const url = \`https://\${hostname}\${mediaPath}/\${fileEncSha256B64}?auth=\${auth}&token=\${fileEncSha256B64}\${newsletter ? '&server_thumb_gen=1' + (mediaType === 'video' ? '&server_transcode=1' : '') : ''}\`;`,
-	},
-	{
-		file: "lib/Utils/messages-media.js",
-		before: `                        ts: result.ts`,
+		before: "                        ts: result.ts,",
 		after: `                        ts: result.ts,
-                        handle: result.handle,
                         thumbnailDirectPath: result.thumbnail_info?.thumbnail_direct_path,
-                        thumbnailSha256: result.thumbnail_info?.thumbnail_sha256`,
+                        thumbnailSha256: result.thumbnail_info?.thumbnail_sha256,`,
 	},
 	{
 		file: "lib/Utils/messages.js",
-		before: `getRawMediaUploadData }`,
-		after: `getRawMediaUploadData, rememberNewsletterMediaHandle }`,
-	},
-	{
-		file: "lib/Utils/messages.js",
-		before: `    if (cacheableKey) {
-        const mediaBuff`,
-		after: `    const isNewsletter = !!options.jid && isJidNewsletter(options.jid);
-    if (cacheableKey && !isNewsletter) {
-        const mediaBuff`,
-	},
-	{
-		file: "lib/Utils/messages.js",
-		before: `    const isNewsletter = !!options.jid && isJidNewsletter(options.jid);
-    if (isNewsletter) {
-        logger?.info({ key: cacheableKey }, 'Preparing raw media for newsletter');
-        const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(uploadData.media, options.mediaTypeOverride || mediaType, logger);
-        const fileSha256B64 = fileSha256.toString('base64');
-        const { mediaUrl, directPath } = await options.upload(filePath, {
-            fileEncSha256B64: fileSha256B64,
-            mediaType: mediaType,
-            timeoutMs: options.mediaUploadTimeoutMs
-        });
-        await fs.unlink(filePath);
-        const obj = WAProto.Message.fromObject({
-            // todo: add more support here
-            [\`\${mediaType}Message\`]: MessageTypeProto[mediaType].fromObject({
-                url: mediaUrl,
-                directPath,
-                fileSha256,
-                fileLength,
-                ...uploadData,
-                media: undefined
-            })
-        });
-        if (uploadData.ptv) {
-            obj.ptvMessage = obj.videoMessage;
-            delete obj.videoMessage;
-        }
-        if (obj.stickerMessage) {
-            obj.stickerMessage.stickerSentTs = Date.now();
-        }
-        if (cacheableKey) {
-            logger?.debug({ cacheableKey }, 'set cache');
-            await options.mediaCache.set(cacheableKey, WAProto.Message.encode(obj).finish());
-        }
-        return obj;
-    }
-`,
-		after: `    if (isNewsletter) {
-        const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(uploadData.media, options.mediaTypeOverride || mediaType, logger);
-        try {
-            const { directPath, handle, thumbnailDirectPath, thumbnailSha256 } = await options.upload(filePath, {
-                fileEncSha256B64: fileSha256.toString('base64'),
-                mediaType,
-                timeoutMs: options.mediaUploadTimeoutMs,
-                newsletter: true
-            });
-            rememberNewsletterMediaHandle(directPath, handle);
-            const obj = WAProto.Message.fromObject({
-                [\`\${mediaType}Message\`]: {
-                    ...uploadData,
-                    directPath,
-                    fileSha256,
-                    fileLength,
-                    thumbnailDirectPath,
-                    thumbnailSha256: thumbnailSha256 ? Buffer.from(thumbnailSha256, 'base64') : undefined,
-                    media: undefined
-                }
-            });
-            if (uploadData.ptv) {
-                obj.ptvMessage = obj.videoMessage;
-                delete obj.videoMessage;
-            }
-            if (obj.stickerMessage) obj.stickerMessage.stickerSentTs = Date.now();
-            return obj;
-        } finally {
-            await fs.unlink(filePath);
-        }
-    }
-`,
-	},
-	{
-		file: "lib/Socket/messages-send.js",
-		before: `import { Boom }`,
-		after: `import { getNewsletterMediaHandle } from '../Utils/messages-media.js';
-import { Boom }`,
-	},
-	{
-		file: "lib/Socket/messages-send.js",
-		before: `            const mediaType = getMediaType(message);`,
-		after: `            const innerMessage = normalizeMessageContent(message) || message;
-            const mediaType = getMediaType(innerMessage);`,
-	},
-	{
-		file: "lib/Socket/messages-send.js",
-		before: `                const bytes = encodeNewsletterMessage(patched);`,
-		after: `                const mediaHandle = getNewsletterMediaHandle((innerMessage.imageMessage || innerMessage.videoMessage)?.directPath);
-                const bytes = encodeNewsletterMessage(patched);`,
-	},
-	{
-		file: "lib/Socket/messages-send.js",
-		before: `                    tag: 'plaintext',
-                    attrs: {},`,
-		after: `                    tag: 'plaintext',
-                    attrs: extraAttrs,`,
-	},
-	{
-		file: "lib/Socket/messages-send.js",
-		before: `                        type: getMessageType(message),
-                        ...(additionalAttributes || {})`,
-		after: `                        type: getMessageType(innerMessage),
-                        ...(mediaHandle ? { media_id: mediaHandle } : {}),
-                        ...(additionalAttributes || {})`,
+		before: "                url: mediaUrl,\n                directPath,",
+		after: `                url: mediaUrl,
+                thumbnailDirectPath: upload.thumbnailDirectPath,
+                thumbnailSha256: upload.thumbnailSha256 ? Buffer.from(upload.thumbnailSha256, 'base64') : undefined,
+                directPath,`,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
@@ -533,12 +330,6 @@ import { Boom }`,
 		after: skipInitialBufferAfter,
 	},
 	{
-		file: "lib/Socket/socket.js",
-		marker: "const wa2dcSkipInitialBuffer",
-		before: skipInitialBufferSyncDisabledAfter,
-		after: skipInitialBufferAfter,
-	},
-	{
 		file: "lib/Socket/chats.js",
 		marker: "WA2DC history sync disabled before Baileys event buffer",
 		before: noDisabledHistoryBufferBefore,
@@ -560,32 +351,24 @@ import { Boom }`,
                 default:
                     logger.warn({ node, child }, 'Unknown newsletter notification child');`,
 	},
-	// Keep WA2DC’s acknowledgement-only status handling on the upstream listener.
+	// Retain ack-only processing for top-level statuses, live and offline.
 	{
 		file: "lib/Socket/messages-recv.js",
-		before:
-			"    const offlineNodeProcessor = makeOfflineNodeProcessor(new Map([",
+		before: `    const handleStatus = async (node) => {
+        const from = node.attrs.from;
+        if (!from || (!isJidStatusBroadcast(from) && !isJidGroup(from) && !isJidNewsletter(from))) {
+            await sendMessageAck(node, NACK_REASONS.ParsingError);
+            return;
+        }
+        await handleMessage(node);
+    };`,
 		after: `    const handleStatus = async (node) => {
         try {
             await sendMessageAck(node);
         } catch (error) {
             onUnexpectedError(error, 'acking status stanza');
         }
-    };
-    const offlineNodeProcessor = makeOfflineNodeProcessor(new Map([`,
-	},
-	{
-		file: "lib/Socket/messages-recv.js",
-		before: "        ['notification', handleNotification]\n    ]),",
-		after:
-			"        ['notification', handleNotification],\n        ['status', handleStatus]\n    ]),",
-	},
-	{
-		file: "lib/Socket/messages-recv.js",
-		before:
-			"        await processNode('message', node, 'processing status', handleMessage);",
-		after: `        await processNode('status', node, 'acking status stanza', handleStatus)
-            .catch(error => onUnexpectedError(error, 'acking status stanza'));`,
+    };`,
 	},
 	{
 		file: "lib/Socket/messages-recv.js",
@@ -605,12 +388,6 @@ import { Boom }`,
 		marker: "skipping incomplete link code companion registration notification",
 		before: skipIncompleteLinkCodePairingBefore,
 		after: skipIncompleteLinkCodePairingAfter,
-	},
-	{
-		file: "lib/Socket/messages-recv.js",
-		marker: "buildAckStanza(node, errorCode, authState.creds.me?.id)",
-		before: toleratePreAuthNotificationAckBefore,
-		after: toleratePreAuthNotificationAckAfter,
 	},
 	{
 		file: "lib/Utils/messages-media.js",
@@ -638,9 +415,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.0.2") {
+	if (packageJson.version !== "7.2.0") {
 		throw new Error(
-			`Baileys compatibility patch expects 7.0.2, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.2.0, found ${packageJson.version}`,
 		);
 	}
 

@@ -12,7 +12,7 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 				context.parentURL?.endsWith("/Socket/messages-recv.js")
 			) {
 				return {
-					url: "data:text/javascript,export const makeMessagesSocket = config => config.transport",
+					url: "data:text/javascript,export const messageAckKey = JSON.stringify; export const makeMessagesSocket = config => config.transport",
 					shortCircuit: true,
 				};
 			}
@@ -21,7 +21,7 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 	});
 	t.after(() => hook.deregister());
 	const { makeMessagesRecvSocket } = await import(
-		"@whiskeysockets/baileys/lib/Socket/messages-recv.js"
+		"baileys/lib/Socket/messages-recv.js"
 	);
 	const ws = Object.assign(new EventEmitter(), { isOpen: true });
 	const sent = [];
@@ -34,6 +34,7 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 			ev: Object.assign(new EventEmitter(), { buffer() {}, flush() {} }),
 			authState: { creds: {}, keys: { get: async () => ({}) } },
 			signalRepository: { lidMapping: { getLIDForPN() {} } },
+			registerConnectionEndHandler: (cleanup) => t.after(cleanup),
 			registerSocketEndHandler: (cleanup) => t.after(cleanup),
 			onUnexpectedError: (error) => errors.push(error.message),
 			sendNode: async (node) => {

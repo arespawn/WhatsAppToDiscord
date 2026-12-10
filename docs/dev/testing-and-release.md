@@ -101,9 +101,11 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.0.2` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository currently pins Baileys `7.2.0` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
-The current patch set covers:
+The regression tests cover upstream behavior and the remaining postinstall patches. Baileys now handles QR refresh, pre-auth acks, newsletter routes and per-payload upload handles. The patch preserves server thumbnails and transcode hints. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
+
+Compatibility coverage includes the following.
 
 - newsletter image/video upload endpoints, thumbnail metadata, media attributes, and bounded retry-safe upload handles (upstream PRs [#2434](https://github.com/WhiskeySockets/Baileys/pull/2434) and [#2836](https://github.com/WhiskeySockets/Baileys/pull/2836))
 - direct-path download fallback for `web.whatsapp.net`, extending the upstream `a.whatsapp.net` placeholder check while preserving explicit host overrides and trusted WhatsApp media URLs
@@ -116,7 +118,7 @@ The current patch set covers:
 
 QR registration refresh follows [upstream PR #2765](https://github.com/WhiskeySockets/Baileys/pull/2765): rotate the advertisement secret only for an unpaired QR session, persist it through `creds.update`, and re-render the current reference without advancing refs or resetting the timer. Never log pairing secrets or raw notification nodes.
 
-Baileys 7.0.2 includes Android browser-profile support. Keep the existing browser-profile tests when updating this dependency.
+Baileys 7.2.0 includes Android browser-profile support. Keep the existing browser-profile tests when updating this dependency.
 
 Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatestBaileysVersion()`. Keep the associated pairing regression tests and upstream issue references current when the pinned Baileys version changes.
 

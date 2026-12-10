@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { proto, WAMessageStatus } from "@whiskeysockets/baileys";
+import { proto, WAMessageStatus } from "baileys";
 
 import {
 	resetClientFactoryOverrides,
@@ -261,7 +261,7 @@ const setupWhatsAppHarness = async ({
 	}
 };
 
-test("Baileys retrieves only confirmed outgoing messages from the requested chat or its mapped alias", async (t) => {
+test("Baileys retrieves only direction-matched messages from the requested chat or its mapped alias", async (t) => {
 	const { fakeClient, cleanup } = await setupWhatsAppHarness();
 	t.after(cleanup);
 	const remoteJid = "555@s.whatsapp.net";
@@ -272,6 +272,10 @@ test("Baileys retrieves only confirmed outgoing messages from the requested chat
 	const message = { conversation: "test message" };
 	for (const fromMe of [false, undefined, true]) {
 		messageStore.set({ key: { ...key, fromMe }, message });
+		assert.deepEqual(
+			await fakeClient.getStoredMessage({ ...key, fromMe: false }),
+			fromMe === false ? message : null,
+		);
 		assert.deepEqual(
 			await fakeClient.getStoredMessage({ ...key, remoteJid: lid }),
 			fromMe === true ? message : null,

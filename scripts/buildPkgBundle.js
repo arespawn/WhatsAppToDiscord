@@ -1,14 +1,62 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import esbuild from "esbuild";
 
-const BUNDLE_EXTERNALS = ["sharp"];
+const esm = process.argv.includes("--esm");
 
+// Signal initializes before the runtime sidecar can be bootstrapped. Embed
+// both WASM variants so a standalone binary can still repair its sidecar.
+const coreAssets = {
+	name: "baileys-core-assets",
+	setup(build) {
+		build.onLoad(
+			{ filter: /[\\/]baileys-core[\\/]dist[\\/]index\.c?js$/ },
+			async ({ path: file }) => {
+				const source = await fs.readFile(file, "utf8");
+				const variants = await Promise.all(
+					["simd", "nosimd"].map(async (name) => [
+						name,
+						await fs.readFile(
+							path.join(path.dirname(file), "wasm", name + ".wasm"),
+							"base64",
+						),
+					]),
+				);
+				const contents = source
+					.replace(
+						/var wasmLocations = \{[^}]+\};/,
+						() =>
+							`var wasmLocations = ${JSON.stringify(Object.fromEntries(variants))};`,
+					)
+					.replace(
+						/return (?:\(0, import_node_fs\.readFileSync\)|readFileSync)\(location\);/,
+						'return Buffer.from(location,"base64");',
+					);
+				if (
+					!contents.includes('Buffer.from(location,"base64")') ||
+					contents.includes("wasm/simd.wasm")
+				)
+					throw new Error("Check baileys-core WASM layout");
+				return { contents };
+			},
+		);
+	},
+};
 await esbuild.build({
 	entryPoints: ["src/runner.js"],
 	bundle: true,
 	minifyWhitespace: true,
 	platform: "node",
-	format: "cjs",
-	external: BUNDLE_EXTERNALS,
+	format: esm ? "esm" : "cjs",
+	external: esm ? ["sharp", "link-preview-js"] : ["sharp"],
 	target: "node24",
-	outfile: "out.cjs",
+	outfile: esm ? "out.js" : "out.cjs",
+	plugins: [coreAssets],
+	...(esm
+		? {
+				banner: {
+					js: "import { createRequire as __esbuildCreateRequire } from 'module'; const require = __esbuildCreateRequire(import.meta.url);",
+				},
+			}
+		: {}),
 });

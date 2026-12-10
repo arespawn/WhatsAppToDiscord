@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0-beta.2](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.1...v2.7.0-beta.2) (2026-12-10)
+
+
+### Features
+
+* add optional voicemail and missed-call replies ([#391](https://github.com/arespawn/WhatsAppToDiscord/issues/391)) ([a1cdc07](https://github.com/arespawn/WhatsAppToDiscord/commit/a1cdc0744908ab2ebe77fd9573716f8925dea829))
+
 ## [2.7.0-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.5-beta.1...v2.7.0-beta.1) (2026-12-10)
 
 

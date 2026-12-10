@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import * as baileys from "baileys";
 import discordJs from "discord.js";
+import { calls } from "./calls/bridge.js";
+import { callButton, callCommands } from "./calls/commands.js";
 import {
 	getChatHostChannelId,
 	getChatTargetChannelId,
@@ -91,6 +93,7 @@ const client = createDiscordClient({
 	rest: createDiscordRestOptions(),
 	intents: [
 		GatewayIntentBits.Guilds,
+		GatewayIntentBits.GuildVoiceStates,
 		GatewayIntentBits.GuildMessages,
 		GatewayIntentBits.GuildMessageReactions,
 		GatewayIntentBits.GuildMessageTyping,
@@ -1302,6 +1305,9 @@ const setControlChannel = async () => {
 client.on("ready", async () => {
 	await setControlChannel();
 	await registerSlashCommands();
+	await calls
+		.recover(await utils.discord.getGuild())
+		.catch(() => state.logger?.warn?.("Unable to clean up interrupted calls"));
 });
 
 const removeDeletedLinkedChannel = (channel) => {
@@ -2378,6 +2384,7 @@ const updateContactAvatar = async (ctx, reset = false) => {
 };
 
 const commandHandlers = {
+	...callCommands,
 	setavatar: {
 		description: "Set a WhatsApp contact's avatar in Discord.",
 		options: [
@@ -5876,6 +5883,14 @@ const registerSlashCommands = async () => {
 const executeCommand = async (name, ctx) => {
 	const handler = commandHandlers[name] || commandHandlers.unknown;
 	await handler.execute(ctx);
+	if (
+		name === "oneway" ||
+		name === "addtowhitelist" ||
+		name === "removefromwhitelist" ||
+		name === "move" ||
+		name === "link"
+	)
+		await calls.refresh();
 };
 
 const handleInteractionCommand = async (interaction, commandName) => {
@@ -5933,9 +5948,28 @@ const handleInteractionCommandFailure = async ({
 	}
 };
 
+for (const event of [
+	"voiceStateUpdate",
+	"channelUpdate",
+	"threadUpdate",
+	"roleUpdate",
+	"guildMemberUpdate",
+	"channelDelete",
+	"threadDelete",
+]) {
+	client.on(event, () => calls.reconcile());
+}
+client.on("shardDisconnect", () => {
+	void calls.finish(calls.current, "Discord disconnected");
+});
+
 client.on("interactionCreate", async (interaction) => {
 	try {
 		if (interaction.isButton()) {
+			if (interaction.customId?.startsWith("wa-call:")) {
+				await callButton(interaction);
+				return;
+			}
 			if (interaction.customId === UPDATE_BUTTON_IDS.APPLY) {
 				await handleInteractionCommand(interaction, "update");
 				return;

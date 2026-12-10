@@ -94,3 +94,5 @@ Lottie rendering reuses its compiled bootstrap but creates a fresh window and an
 `npm run build:bin` creates an executable plus `build/runtime/`. The runtime sidecar contains modules that cannot be relied on inside the pkg bundle, including `sharp`, `canvas`, `jsdom`, and `lottie-web`.
 
 Release automation publishes a matching signed `${binary}.runtime.tar.gz` archive. Packaged startup can bootstrap a missing/unusable `runtime/`, `/update` replaces the executable and sidecar together, and rollback restores both matching backups. Do not describe moving a packaged executable without its runtime sidecar as fully supported.
+
+`src/calls/` owns the per-socket call manager, Discord room lifecycle, access controls and audio mixer. Source and Docker installs resolve dependencies locally. The binary loads baileys-voip, its Baileys peer, node-datachannel, opusscript and @discordjs/voice with DAVE from the signed runtime sidecar when calling is enabled. Keep native bindings and VoIP WASM with those packages.

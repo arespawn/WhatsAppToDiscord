@@ -1,3 +1,5 @@
+import { callDefaults, normalizeCalls } from "./calls/settings.js";
+
 const normalizeDiscordId = (value) => {
 	if (value == null) return null;
 	const trimmed = String(value).trim();
@@ -59,6 +61,7 @@ const normalizeContactAvatarUrl = (value) => {
 };
 
 const createDefaultSettings = () => ({
+	Calls: callDefaults(),
 	Whitelist: [],
 	DiscordPrefixText: null,
 	DiscordPrefix: false,
@@ -152,6 +155,7 @@ const normalizeSettings = (raw = {}, { logger = null } = {}) => {
 	settings.WhatsAppAudioConversionFormat =
 		settings.WhatsAppAudioConversionFormat === "mp3" ? "mp3" : "original";
 	settings.Categories = uniqueDiscordIds(settings.Categories);
+	settings.Calls = normalizeCalls(settings.Calls);
 	settings.Whitelist = normalizeStringArray(settings.Whitelist);
 	settings.oneWay = normalizeOneWayMode(settings.oneWay);
 	settings.ReadReceiptMode = ["public", "dm", "reaction"].includes(

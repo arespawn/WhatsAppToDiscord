@@ -31,3 +31,5 @@ The documentation site is hosted through GitHub Pages and loads Docsify assets f
 Operators should restrict Discord access, protect `.env`, databases, logs, downloads, backups, and rollback files, and avoid exposing the local download server without suitable network controls. Before bridging conversations involving other people, consider their expectations, applicable law, and the policies of WhatsApp and Discord.
 
 Deleting a local WA2DC installation does not delete copies already delivered to WhatsApp, Discord, recipients, backups, or external logs controlled by those services or users.
+
+Optional voice calls decrypt and re-encode live audio on the bridge host. Participants in the temporary Discord room and the WhatsApp contact can hear one another. Everyone with linked-chat access can join a connected call. Inform callers about participants. WA2DC does not record human conversations.

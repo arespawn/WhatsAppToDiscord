@@ -87,3 +87,5 @@ The official entrypoint may create the configured storage directory, recursively
 ## Secret and backup hygiene
 
 Never commit or attach real `.env` values, Discord tokens, database passphrases, WhatsApp QR/pairing codes, auth/session blobs, production databases, contact exports, message payloads, logs, downloads, or `.oldVersion` artifacts. Tests must use isolated temporary storage and synthetic credentials.
+
+Call settings live under `Calls` in settings. The `callRooms` app-state record maps temporary voice channel IDs to the creating bot ID. Delete only tracked voice rooms with the matching bot overwrite after an interrupted session. Human voice traffic is processed in memory.

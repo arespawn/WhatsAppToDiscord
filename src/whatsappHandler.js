@@ -15,6 +15,7 @@ import {
 } from "baileys/lib/Utils/generics.js";
 import { decryptPollVote } from "baileys/lib/Utils/process-message.js";
 import useSQLiteAuthState from "./auth/sqliteAuthState.js";
+import { calls } from "./calls/bridge.js";
 import { getChatTargetChannelId } from "./chatLinks.js";
 import { createWhatsAppClient, getBaileysVersion } from "./clientFactories.js";
 import {
@@ -3252,6 +3253,7 @@ const connectToWhatsApp = async (retry = 1) => {
 				utils.whatsapp.sendQR(qr);
 			}
 			if (connection === "close") {
+				void calls.detach(client);
 				clearBrowserProfileHealthyTimer();
 				groupRefreshScheduler.clearAll();
 				groupMetadataCache.clear();
@@ -3329,6 +3331,7 @@ const connectToWhatsApp = async (retry = 1) => {
 				return;
 			} else if (connection === "open") {
 				state.waClient = client;
+				calls.attach(client);
 
 				retry = 1;
 				logWhatsAppStartupMemoryProbe("after-connection-update-open", {
@@ -3872,13 +3875,14 @@ const connectToWhatsApp = async (retry = 1) => {
 		}
 	});
 
-	client.ev.on("call", async (calls) => {
-		for await (const call of calls) {
+	client.ev.on("call", async (callEvents) => {
+		for await (const call of callEvents) {
+			if (calls.handles(client, call)) continue;
 			if (
 				!utils.whatsapp.inWhitelist(call) ||
 				!utils.whatsapp.sentAfterStart(call)
 			)
-				return;
+				continue;
 
 			state.dcClient.emit("whatsappCall", {
 				jid: await utils.whatsapp.getChannelJid(call),

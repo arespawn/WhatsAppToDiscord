@@ -1,0 +1,471 @@
+import { createHash, randomUUID } from "node:crypto";
+import { getChatTargetChannelId } from "../chatLinks.js";
+import state from "../state.js";
+import utils from "../utils.js";
+import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
+import { card, confirmDecline } from "./controls.js";
+import {
+	canControl,
+	canRead,
+	createRoom,
+	deleteRoom,
+	invite,
+	moveOrLink,
+	recoverRooms,
+} from "./room.js";
+
+const direct = (jid) =>
+	utils.whatsapp.isPhoneJid(jid) || utils.whatsapp.isLidJid(jid);
+const warn = () => state.logger?.warn?.("WhatsApp call operation failed");
+const safe = (promise) => void promise.catch(warn);
+const linkKey = (jid) =>
+	createHash("sha256").update(jid).digest("hex").slice(0, 16);
+const config = () => state.settings.Calls;
+const permitted = () =>
+	!state.shutdownRequested && state.settings.oneWay === "bidirectional";
+const eligible = () => permitted() && config().enabled;
+const allowed = (jid, alt) =>
+	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
+const sessionFor = (jid, target, offer = null) => ({
+	jid,
+	target,
+	offer,
+	token: `${randomUUID()}.${linkKey(jid)}`,
+	name: utils.whatsapp.jidToChannelName(jid, offer?.name),
+	phase: offer ? "ringing" : "waiting",
+	invited: new Set(),
+	participants: new Set(),
+	updates: Promise.resolve(),
+	deadline: Date.now() + 45000,
+});
+
+export class CallBridge {
+	constructor({
+		runtime = loadVoiceRuntime,
+		openRoom = createRoom,
+		removeRoom = deleteRoom,
+		connectAudio = bridgeAudio,
+	} = {}) {
+		this.runtime = runtime;
+		this.openRoom = openRoom;
+		this.removeRoom = removeRoom;
+		this.connectAudio = connectAudio;
+	}
+	attach(socket) {
+		if (this.socket !== socket) {
+			safe(this.detach());
+			this.socket = socket;
+		}
+		if (!eligible() || this.manager) return;
+		try {
+			this.media = this.runtime();
+			const manager = this.media.voip.createCallManager(socket);
+			this.manager = manager;
+			manager.on("error", warn);
+			manager.on("incoming", (offer) => safe(this.incoming(offer, manager)));
+			manager.on("missed", (id, reason) =>
+				this.notice(
+					manager,
+					id,
+					reason === "offline" ? "Offline" : "Missed call",
+				),
+			);
+			manager.on("endedElsewhere", (id, outcome) =>
+				this.notice(
+					manager,
+					id,
+					outcome === "accepted"
+						? "Answered on another device"
+						: "Declined on another device",
+				),
+			);
+		} catch {
+			warn();
+		}
+	}
+	async detach(socket = this.socket) {
+		if (socket !== this.socket) return;
+		const manager = this.manager;
+		this.socket = null;
+		this.manager = null;
+		await Promise.allSettled([
+			this.finish(this.current, "Disconnected"),
+			manager?.destroy(),
+		]);
+	}
+	async refresh() {
+		const socket = this.socket;
+		if (!socket) return;
+		if (!eligible()) {
+			const manager = this.manager;
+			this.manager = null;
+			await Promise.allSettled([
+				this.finish(this.current, "Calling disabled"),
+				manager?.destroy(),
+			]);
+			return;
+		}
+		this.attach(socket);
+		this.reconcile();
+	}
+	async recover(guild) {
+		if (guild) await recoverRooms(guild, this.current?.room?.id);
+	}
+	handles(socket, call) {
+		return (
+			this.socket === socket &&
+			this.manager &&
+			eligible() &&
+			!call.isGroup &&
+			!call.offline &&
+			direct(utils.whatsapp.formatJid(call.from || call.chatId))
+		);
+	}
+	valid(s) {
+		return (
+			this.current === s &&
+			eligible() &&
+			allowed(s.jid, s.alt) &&
+			s.target.guild.id === state.settings.GuildID &&
+			getChatTargetChannelId(state.chats[s.jid]) === s.target.id
+		);
+	}
+	async incoming(offer, manager) {
+		if (manager !== this.manager || offer.isGroup || !eligible()) return;
+		const [primary, alternate] = await utils.whatsapp.hydrateJidPair(
+			offer.caller,
+			offer.callerPn,
+		);
+		const jid = utils.whatsapp.resolveKnownJid(primary, alternate);
+		const alt = jid === primary ? alternate : primary;
+		if (!allowed(jid, alt) || !eligible() || this.manager !== manager) return;
+		await utils.discord.getOrCreateChannel(jid);
+		const target = await utils.discord.getChannel(
+			getChatTargetChannelId(state.chats[jid]),
+		);
+		if (
+			!target ||
+			target.guild.id !== state.settings.GuildID ||
+			!eligible() ||
+			this.manager !== manager ||
+			!allowed(jid, alt)
+		)
+			return;
+		if (this.current?.offer?.id === offer.id) return;
+		if (!manager.ringing.has(offer.id)) return;
+		if (this.current) {
+			await target.send(
+				"Incoming WhatsApp call while the bridge is busy. Answer on your phone.",
+			);
+			return;
+		}
+		const s = sessionFor(jid, target, offer);
+		s.alt = alt;
+		this.current = s;
+		this.schedule(s);
+		await this.display(s);
+	}
+	schedule(s) {
+		clearTimeout(s.timer);
+		s.timer = setTimeout(
+			() => safe(this.expire(s)),
+			Math.max(0, s.deadline - Date.now()),
+		);
+	}
+	async expire(s) {
+		if (this.current !== s || !["waiting", "ringing"].includes(s.phase)) return;
+		await this.finish(s, s.offer ? "No answer in Discord" : "Cancelled");
+	}
+	notice(manager, id, status) {
+		const s = this.current;
+		if (
+			this.manager !== manager ||
+			s?.offer?.id !== id ||
+			!["ringing", "waiting", "declining", "connecting"].includes(s.phase)
+		)
+			return;
+		safe(this.finish(s, status));
+	}
+	display(s) {
+		const update = async () => {
+			if (s.target.id !== getChatTargetChannelId(state.chats[s.jid])) return;
+			const payload = card(s, config());
+			if (s.message) await s.message.edit(payload);
+			else s.message = await s.target.send(payload);
+		};
+		s.updates = s.updates.then(update).catch(warn);
+		return s.updates;
+	}
+	async dial(interaction, key) {
+		const target = interaction.channel;
+		const candidates = utils.discord.channelIdToJids(target.id);
+		const jid = candidates[0];
+		if (!this.manager || !permitted() || !config().enabled)
+			return "Calling is off or WhatsApp is disconnected.";
+		if (
+			candidates.length !== 1 ||
+			!allowed(jid) ||
+			target.guild.id !== state.settings.GuildID ||
+			(key && key !== linkKey(jid))
+		)
+			return "Use a linked WhatsApp direct chat.";
+		const member = interaction.member;
+		if (!canRead(target, member) || !canControl(config(), member))
+			return "You don’t have permission to place calls here.";
+		if (this.current) return "Another call is in progress.";
+		const s = sessionFor(jid, target);
+		this.current = s;
+		this.schedule(s);
+		return this.claim(s, member);
+	}
+	async action(interaction, action, token) {
+		if (action === "callback")
+			return this.dial(interaction, token.split(".")[1]);
+		const s = this.current;
+		if (
+			!s ||
+			s.token !== token ||
+			interaction.channelId !== s.target.id ||
+			!this.valid(s)
+		)
+			return "This call is no longer available.";
+		const member = interaction.member;
+		if (!canRead(s.target, member))
+			return "You no longer have access to this conversation.";
+		if (action === "join" && s.phase === "active") {
+			await invite(s.room, member);
+			if (!this.valid(s) || s.phase !== "active" || !canRead(s.target, member))
+				return "Call unavailable.";
+			s.invited.add(member.id);
+			return moveOrLink(s.room, member);
+		}
+		if (!canControl(config(), member))
+			return "Only configured operators can manage calls.";
+		if (action === "hangup" && s.controller === member.id) {
+			const cancel = s.phase === "waiting" && s.offer;
+			if (cancel) {
+				s.phase = "ringing";
+				s.controller = null;
+				await this.closeRoom(s);
+				await this.display(s);
+				return "Released the call. WhatsApp is still ringing.";
+			}
+			await this.finish(s, "Call ended");
+			return "Call ended.";
+		}
+		if (s.phase !== "ringing" || !this.manager.ringing.has(s.offer.id))
+			return "This action is no longer available.";
+		if (!config().enabled) return "Live calling is disabled.";
+		if (action === "decline") return confirmDecline(token);
+		if (action === "confirm") {
+			s.phase = "declining";
+			try {
+				await s.offer.reject();
+				await this.finish(s, "Declined");
+				return "Declined on all devices.";
+			} catch {
+				await this.finish(s, "Couldn’t decline");
+				return "Couldn’t decline. Check WhatsApp.";
+			}
+		}
+		if (action === "answer") return this.claim(s, member);
+		return "This action is no longer available.";
+	}
+	async claim(s, member) {
+		s.phase = "waiting";
+		s.controller = member.id;
+		const claim = Symbol();
+		s.claim = claim;
+		s.invited.add(member.id);
+		safe(this.display(s));
+		try {
+			const room = await this.openRoom(s.target, member, s.name);
+			if (
+				s.claim !== claim ||
+				!this.valid(s) ||
+				s.phase !== "waiting" ||
+				!config().enabled
+			) {
+				await this.removeRoom(room);
+				return "Call expired.";
+			}
+			s.room = room;
+			// GuildMembers is a privileged intent. Recheck roles over REST even
+			// when Discord sends no member update for a revoked operator.
+			s.review = setInterval(() => safe(this.review(s, room)), 15000);
+			const { voice } = this.media;
+			const connection = voice.joinVoiceChannel({
+				guildId: room.guild.id,
+				channelId: room.id,
+				adapterCreator: room.guild.voiceAdapterCreator,
+				selfDeaf: false,
+				selfMute: false,
+				daveEncryption: true,
+			});
+			s.connection = connection;
+			const fail = () => {
+				if (s.connection === connection) safe(this.unavailable(s));
+			};
+			connection.on("error", fail);
+			connection.on(voice.VoiceConnectionStatus.Disconnected, fail);
+			voice
+				.entersState(connection, voice.VoiceConnectionStatus.Ready, 12000)
+				.then(() => {
+					if (s.connection === connection) {
+						s.ready = true;
+						this.reconcile();
+					}
+				})
+				.catch(fail);
+			return await moveOrLink(room, member);
+		} catch {
+			if (s.claim === claim) await this.unavailable(s);
+			return "Couldn’t prepare a private voice channel. Check /callstatus.";
+		}
+	}
+	async unavailable(s) {
+		if (this.current !== s) return;
+		if (
+			s.offer &&
+			s.phase === "waiting" &&
+			this.manager?.ringing.has(s.offer.id)
+		) {
+			s.phase = "ringing";
+			s.controller = null;
+			await this.closeRoom(s);
+			await this.display(s);
+		} else await this.finish(s, "Voice unavailable");
+	}
+	async review(s, room) {
+		if (this.current !== s || s.room !== room || s.checking) return;
+		s.checking = true;
+		try {
+			await Promise.all(
+				[...s.participants].map((user) =>
+					room.guild.members.fetch({ user, force: true }),
+				),
+			);
+			if (this.current === s && s.room === room) this.reconcile();
+		} catch {
+			if (s.room === room) await this.finish(s, "Couldn’t verify room access");
+		} finally {
+			s.checking = false;
+		}
+	}
+	reconcile() {
+		const s = this.current;
+		if (!s) return;
+		if (!this.valid(s) || (!config().enabled && s.controller)) {
+			safe(this.finish(s, "Calling disabled"));
+			return;
+		}
+		if (!s.room) return;
+		const bot = s.room.guild.members.me;
+		if (s.ready && bot && bot.voice.channelId !== s.room.id) {
+			safe(this.finish(s, "Bot left the call room"));
+			return;
+		}
+		const members = [...s.room.members.values()].filter(
+			(m) => m.id !== s.room.guild.client.user.id,
+		);
+		if (members.some((m) => !s.invited.has(m.id) || !canRead(s.target, m))) {
+			safe(this.finish(s, "Call closed because room access changed"));
+			return;
+		}
+		const present = new Map(members.map((m) => [m.id, m]));
+		for (const id of s.participants)
+			if (!present.has(id)) s.participants.delete(id);
+		for (const id of present.keys()) s.participants.add(id);
+		const owner = present.get(s.controller);
+		if (s.phase === "waiting") {
+			if (owner && s.ready && canControl(config(), owner))
+				safe(this.connect(s));
+			return;
+		}
+		if (!owner || !canControl(config(), owner)) {
+			const next = [...s.participants].find((id) =>
+				canControl(config(), present.get(id)),
+			);
+			if (!next || s.phase !== "active") {
+				safe(this.finish(s, "Call ended"));
+				return;
+			}
+			s.controller = next;
+			safe(this.display(s));
+		}
+		try {
+			s.audio?.sync([...s.participants]);
+		} catch {
+			safe(this.finish(s, "Audio unavailable"));
+		}
+	}
+	async connect(s) {
+		s.phase = "connecting";
+		clearTimeout(s.timer);
+		safe(this.display(s));
+		try {
+			const call = s.offer
+				? await s.offer.accept({ video: false })
+				: await this.manager.place(s.jid, { video: false });
+			if (!this.valid(s)) {
+				await call.hangup();
+				return;
+			}
+			s.call = call;
+			const { voip } = this.media;
+			call.on("error", warn);
+			call.once("ended", (_, final) =>
+				safe(
+					this.finish(
+						s,
+						final?.endReason?.reason === "declined" ? "Declined" : "Call ended",
+					),
+				),
+			);
+			await voip.entersState(
+				call,
+				voip.CallStatus.Active,
+				s.offer ? 30000 : 45000,
+			);
+			if (!this.valid(s) || s.phase !== "connecting" || !s.room)
+				return this.finish(s, "Disconnected");
+			s.phase = "active";
+			s.started = Date.now();
+			s.audio = this.connectAudio(this.media, s.connection, call, () =>
+				safe(this.finish(s, "Audio unavailable")),
+			);
+			this.reconcile();
+			await this.display(s);
+		} catch {
+			await this.finish(s, "Call didn’t connect");
+		}
+	}
+	async closeRoom(s) {
+		const { room, connection, audio } = s;
+		clearInterval(s.review);
+		s.claim = null;
+		s.room = null;
+		s.connection = null;
+		s.audio = null;
+		s.ready = false;
+		s.participants.clear();
+		s.invited.clear();
+		audio?.close();
+		if (connection && connection.state.status !== "destroyed")
+			connection.destroy();
+		if (room) await this.removeRoom(room).catch(warn);
+	}
+	async finish(s, status) {
+		if (!s || this.current !== s) return;
+		this.current = null;
+		s.phase = "done";
+		s.status = status;
+		clearTimeout(s.timer);
+		await Promise.allSettled([
+			this.closeRoom(s),
+			s.call?.hangup(),
+			this.display(s),
+		]);
+	}
+}
+export const calls = new CallBridge();

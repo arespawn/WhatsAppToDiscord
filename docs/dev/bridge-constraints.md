@@ -84,3 +84,7 @@ Treat newsletters as standard `sendMessage(...)` destinations where supported, w
 Keep newsletter ack, pending-send, and debug state bounded by TTL and per-message/per-JID limits.
 
 Newsletter metadata reads support JSON and the typed desktop MEX document `9779843322044422` for Argo replies. Keep its ordered wire fields paired with that document ID. The subscriber command can read the aggregate count from the same document.
+
+## Live voice
+
+One manager owns the call stanza hook for each enabled socket. Suppress duplicate direct call events from the legacy notification path. Validate the target, whitelist, direction and live member access on transitions. Issue room access per button click and close on unexpected membership. Operator authorization controls answering and handover, independently of listener access. Subscribe only to explicitly admitted members and exclude the bridge bot. Opus uses 20 ms packets decoded at 16 kHz mono, with bounded queues feeding 60 ms WhatsApp frames.

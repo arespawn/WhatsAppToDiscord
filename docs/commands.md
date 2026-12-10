@@ -555,3 +555,41 @@ Usage: `/skipupdate`
 Restore the previous packaged executable and runtime sidecar when a backup is available. Docker and source deployments must roll back using their normal deployment tools.
 
 Usage: `/rollback`
+
+## WhatsApp calls
+
+### `/call`
+
+Call the WhatsApp contact linked to this channel or forum thread. Join the private voice room to start dialing.
+
+Usage: `/call`
+
+### `/hangup`
+
+End the call you control from its linked chat.
+
+Usage: `/hangup`
+
+### `/calls`
+
+Allow or disable live voice calls. Call settings require a server administrator in the control channel.
+
+Usage: `/calls enabled:<true|false>`
+
+### `/callaccess`
+
+Choose who can start, answer or decline calls. Everyone who can read the conversation can join a connected call and speak.
+
+Usage: `/callaccess mode:<operators|everyone>`
+
+### `/calloperator`
+
+Add or remove one member or role, or list the configured operators.
+
+Usage: `/calloperator action:<add|remove|list> user:[user] role:[role]`
+
+### `/callstatus`
+
+Check settings, connection state and required server permissions from the control channel.
+
+Usage: `/callstatus`

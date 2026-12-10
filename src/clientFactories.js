@@ -1,7 +1,7 @@
 import makeWASocket, {
 	fetchLatestBaileysVersion,
 	fetchLatestWaWebVersion,
-} from "@whiskeysockets/baileys";
+} from "baileys";
 import discordJs from "discord.js";
 import { Agent as DiscordRestAgent } from "undici6";
 import { DISCORD_REST_REQUEST_TIMEOUT_MS } from "./contracts.js";

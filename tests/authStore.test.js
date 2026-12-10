@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { useMultiFileAuthState } from "baileys";
 
 test("Baileys multi-file auth state supports newer signal keys", async () => {
 	const authDir = await fs.mkdtemp(path.join(os.tmpdir(), "wa2dc-auth-"));

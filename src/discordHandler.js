@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import * as baileys from "@whiskeysockets/baileys";
+import * as baileys from "baileys";
 import discordJs from "discord.js";
 import {
 	getChatHostChannelId,

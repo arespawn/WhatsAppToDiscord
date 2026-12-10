@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-	downloadContentFromMessage,
-	getHttpStream,
-} from "@whiskeysockets/baileys";
+import { downloadContentFromMessage, getHttpStream } from "baileys";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 

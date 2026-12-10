@@ -7,7 +7,7 @@ It intentionally stays short; detailed guidance lives in `docs/dev/`.
 
 WhatsAppToDiscord (WA2DC) is a self-hosted bridge that mirrors WhatsApp chats into Discord.
 
-- WhatsApp transport: Baileys (`@whiskeysockets/baileys`)
+- WhatsApp transport: Baileys (`baileys`)
 - Discord transport: Discord bot (`discord.js`)
 - Persistent state: local `./storage/`
 - Runtime entry: watchdog runner `src/runner.js`

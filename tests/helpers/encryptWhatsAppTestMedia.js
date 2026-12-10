@@ -1,5 +1,5 @@
 import { createCipheriv, createHmac } from "node:crypto";
-import { getMediaKeys } from "@whiskeysockets/baileys";
+import { getMediaKeys } from "baileys";
 
 export const mediaKey = Buffer.alloc(32, 7);
 

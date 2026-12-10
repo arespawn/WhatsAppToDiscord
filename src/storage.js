@@ -276,6 +276,11 @@ const storage = {
 		sqliteStore.setAuthCreds(raw);
 	},
 
+	async listAuthFileKeys(prefix) {
+		await this.ensureInitialized();
+		return sqliteStore.listAuthFileKeys(prefix);
+	},
+
 	async getAuthKeysRaw(fileKeys) {
 		await this.ensureInitialized();
 		return sqliteStore.getAuthKeys(fileKeys);

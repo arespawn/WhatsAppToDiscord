@@ -330,6 +330,14 @@ const sqliteStore = {
     `).run(this._encodeStoredValue(value), now);
 	},
 
+	listAuthFileKeys(prefix) {
+		return this._prepare(
+			"SELECT file_key FROM auth_keys WHERE substr(file_key,1,length(?))=?",
+		)
+			.all(prefix, prefix)
+			.map((row) => row.file_key);
+	},
+
 	getAuthKeys(fileKeys = []) {
 		const result = {};
 		const stmt = this._prepare(

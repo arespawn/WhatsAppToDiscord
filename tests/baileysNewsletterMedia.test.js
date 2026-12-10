@@ -7,12 +7,13 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
 import vm from "node:vm";
-import { prepareWAMessageMedia, proto } from "@whiskeysockets/baileys";
+import { prepareWAMessageMedia, proto } from "baileys";
+import { getWAUploadToServer } from "baileys/lib/Utils/messages-media.js";
 import {
-	getNewsletterMediaHandle,
-	getWAUploadToServer,
-	rememberNewsletterMediaHandle,
-} from "@whiskeysockets/baileys/lib/Utils/messages-media.js";
+	isSameNewsletterUpload,
+	newsletterMediaHandles,
+	registerNewsletterMediaHandle,
+} from "baileys/lib/Utils/newsletter-media.js";
 
 const logger = { debug() {}, warn() {} };
 
@@ -118,7 +119,7 @@ test("newsletter preparation bypasses encrypted caches and cleans temporary file
 				Buffer.from("abc"),
 			);
 			assert.equal(
-				getNewsletterMediaHandle(message.imageMessage.directPath),
+				newsletterMediaHandles.get(message.imageMessage)?.handle,
 				"prepared-handle",
 			);
 		}
@@ -128,43 +129,47 @@ test("newsletter preparation bypasses encrypted caches and cleans temporary file
 
 test("newsletter stanzas retain the handle for retries and keep text sends unchanged", async () => {
 	const source = await fs.readFile(
-		"node_modules/@whiskeysockets/baileys/lib/Socket/messages-send.js",
+		"node_modules/baileys/lib/Socket/messages-send.js",
 		"utf8",
 	);
 	const branch = source.slice(
 		source.indexOf("            if (isNewsletter) {"),
 		source.indexOf(
-			"            if (normalizeMessageContent(message)?.pinInChatMessage",
+			"            const mediaType = getMediaType(message.pollCreationOptionImageMessage",
 		),
 	);
-	const run = vm.runInNewContext(
-		`(async function(message, extraAttrs, binaryNodeContent, patchMessageBeforeSending, isNewsletter, normalizeMessageContent, getNewsletterMediaHandle, encodeNewsletterMessage, jid, msgId, getMessageType, additionalAttributes, logger, sendNode) { const innerMessage = normalizeMessageContent(message); ${branch} })`,
-	);
-	rememberNewsletterMediaHandle("/m1/stanza", "stanza-handle");
+	const imageMessage = { directPath: "/m1/stanza" };
+	registerNewsletterMediaHandle(imageMessage, "stanza-handle");
 	for (const message of [
-		{ imageMessage: { directPath: "/m1/stanza" } },
-		{ imageMessage: { directPath: "/m1/stanza" } },
+		{ imageMessage },
+		{ imageMessage },
 		{ conversation: "hello" },
 	]) {
 		let stanza;
-		await run(
+		await vm.runInNewContext(`(async()=>{${branch}})()`, {
 			message,
-			message.imageMessage ? { mediatype: "image" } : {},
-			[],
-			undefined,
-			true,
-			(m) => m,
-			getNewsletterMediaHandle,
-			(m) => proto.Message.encode(m).finish(),
-			"123@newsletter",
-			"synthetic",
-			() => "text",
-			undefined,
+			isNewsletter: true,
+			normalizeMessageContent: (m) => m,
+			getNewsletterMediaPayload: (m) => m.imageMessage,
+			newsletterMutation: undefined,
+			patchMessageBeforeSending: undefined,
+			getMediaType: (m) => (m.imageMessage ? "image" : undefined),
+			NEWSLETTER_MEDIA_TYPES: new Set(["image"]),
+			newsletterMediaHandles,
+			isSameNewsletterUpload,
+			getMessageType: () => "text",
+			newsletterSubscriberOnly: false,
+			binaryNodeContent: [],
+			encodeNewsletterMessage: (m) => proto.Message.encode(m).finish(),
+			jid: "123@newsletter",
+			msgId: "synthetic",
+			additionalAttributes: {},
 			logger,
-			async (value) => {
+			trackParentAck: false,
+			sendWithAckTracking: async (value) => {
 				stanza = value;
 			},
-		);
+		});
 		assert.equal(
 			stanza.attrs.media_id,
 			message.imageMessage ? "stanza-handle" : undefined,
@@ -176,11 +181,12 @@ test("newsletter stanzas retain the handle for retries and keep text sends uncha
 	}
 });
 
-test("newsletter upload handles expire and stay bounded", (t) => {
-	for (let i = 0; i < 257; i++)
-		rememberNewsletterMediaHandle(`/bounded/${i}`, `handle-${i}`);
-	assert.equal(getNewsletterMediaHandle("/bounded/0"), undefined);
-	assert.equal(getNewsletterMediaHandle("/bounded/256"), "handle-256");
-	t.mock.method(Date, "now", () => Number.MAX_SAFE_INTEGER);
-	assert.equal(getNewsletterMediaHandle("/bounded/256"), undefined);
+test("newsletter handles follow the uploaded payload and never a changed path", () => {
+	const payload = { directPath: "/original" };
+	registerNewsletterMediaHandle(payload, "handle");
+	const entry = newsletterMediaHandles.get(payload);
+	assert.equal(isSameNewsletterUpload(entry, { ...payload }), true);
+	payload.directPath = "/changed";
+	assert.equal(isSameNewsletterUpload(entry, payload), false);
+	assert.equal(newsletterMediaHandles.get({ ...payload }), undefined);
 });

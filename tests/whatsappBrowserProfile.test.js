@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { Browsers } from "@whiskeysockets/baileys";
+import { Browsers } from "baileys";
 
 import {
 	isPartialUnregisteredWhatsAppAuth,

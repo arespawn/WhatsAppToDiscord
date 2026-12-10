@@ -8,12 +8,12 @@ import {
 	updateMessageWithPollUpdate,
 	WAMessageStatus,
 	WAMessageStubType,
-} from "@whiskeysockets/baileys";
+} from "baileys";
 import {
 	generateMessageIDV2,
 	getKeyAuthor,
-} from "@whiskeysockets/baileys/lib/Utils/generics.js";
-import { decryptPollVote } from "@whiskeysockets/baileys/lib/Utils/process-message.js";
+} from "baileys/lib/Utils/generics.js";
+import { decryptPollVote } from "baileys/lib/Utils/process-message.js";
 import useSQLiteAuthState from "./auth/sqliteAuthState.js";
 import { getChatTargetChannelId } from "./chatLinks.js";
 import { createWhatsAppClient, getBaileysVersion } from "./clientFactories.js";
@@ -3182,13 +3182,14 @@ const connectToWhatsApp = async (retry = 1) => {
 		cachedGroupMetadata: async (jid) =>
 			groupMetadataCache.get(utils.whatsapp.formatJid(jid)),
 		getMessage: async (key) => {
-			if (key?.fromMe !== true || !key.remoteJid || !key.id) return null;
+			if (typeof key?.fromMe !== "boolean" || !key.remoteJid || !key.id)
+				return null;
 			// A group participant is not an alias for the chat that requested a retry.
 			const stored = await getStoredMessageWithJidFallback({
 				id: key.id,
 				remoteJid: key.remoteJid,
 			});
-			return stored?.key?.fromMe === true ? stored.message : null;
+			return stored?.key?.fromMe === key.fromMe ? stored.message : null;
 		},
 		browser: currentWhatsAppBrowser,
 	});

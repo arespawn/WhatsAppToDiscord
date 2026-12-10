@@ -7,7 +7,8 @@ import test from "node:test";
 import { sha256File } from "../src/updateManifest.js";
 import utils from "../src/utils.js";
 
-test("pre-2.5 releases use only the fixed legacy asset contract", async () => {
+test("pre-2.5 releases use only the fixed legacy asset contract", async (t) => {
+	t.mock.method(os, "platform", () => "linux");
 	const originalFetchManifest = utils.updater.fetchVerifiedUpdateManifest;
 	try {
 		utils.updater.fetchVerifiedUpdateManifest = async () => {

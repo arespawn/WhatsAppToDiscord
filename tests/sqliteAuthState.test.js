@@ -30,6 +30,9 @@ test("SQLite auth state stores and loads Baileys key namespaces", async () => {
 		const { state: authState } = await useSQLiteAuthState();
 
 		await authState.keys.set({
+			"message-secret": { "123@lid_123@lid_ABC": Buffer.from("secret") },
+			"sender-key": { "12-45@g.us::abc.1": Buffer.from("sender") },
+			"sender-key-memory": { group: Buffer.from("memory") },
 			tctoken: { test: Buffer.from("rc8") },
 			"lid-mapping": { pn: "161040050426060:29@lid" },
 			"device-index": { primary: Buffer.from("device-index") },
@@ -39,6 +42,14 @@ test("SQLite auth state stores and loads Baileys key namespaces", async () => {
 			},
 		});
 
+		assert.deepEqual(
+			await Array.fromAsync(authState.keys.listIds("message-secret")),
+			["123@lid_123@lid_ABC"],
+		);
+		assert.deepEqual(
+			await Array.fromAsync(authState.keys.listIds("sender-key")),
+			["12-45@g.us::abc.1"],
+		);
 		const stored = await authState.keys.get("tctoken", ["test"]);
 		const lidMapping = await authState.keys.get("lid-mapping", ["pn"]);
 		const deviceIndex = await authState.keys.get("device-index", ["primary"]);

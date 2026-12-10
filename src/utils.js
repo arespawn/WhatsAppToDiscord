@@ -14,7 +14,7 @@ import {
 	downloadContentFromMessage,
 	downloadMediaMessage,
 	prepareWAMessageMedia,
-} from "@whiskeysockets/baileys";
+} from "baileys";
 import discordJs from "discord.js";
 import * as linkPreview from "link-preview-js";
 import QRCode from "qrcode";

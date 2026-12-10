@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.5-beta.1...v2.7.0-beta.1) (2026-12-10)
+
+
+### Features
+
+* take WhatsApp voice calls in Discord ([#389](https://github.com/arespawn/WhatsAppToDiscord/issues/389)) ([dfe419b](https://github.com/arespawn/WhatsAppToDiscord/commit/dfe419bd5745f0dc1d45b84419e3e625092d8954))
+
 ## [2.6.5-beta.1](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.6.4...v2.6.5-beta.1) (2026-12-10)
 
 

@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import pino from "pino";
 import pretty from "pino-pretty";
 import packageInfo from "../package.json" with { type: "json" };
+import { calls } from "./calls/bridge.js";
 import { closeDiscordRestAgent } from "./clientFactories.js";
 import {
 	readTextFileTail,
@@ -157,8 +158,10 @@ suppressSecretBearingDependencyConsoleLogs();
 			stopDownloadServer: () => utils.stopDownloadServer(),
 			cleanupDiscordUploadStaging: () =>
 				cleanupActiveWhatsAppDiscordMediaStaging({ logger: state.logger }),
-			endWhatsApp: () =>
-				state.waClient?.end?.(new Error("Process shutting down")),
+			endWhatsApp: async () => {
+				await calls.detach();
+				return state.waClient?.end?.(new Error("Process shutting down"));
+			},
 			closeWhatsAppSocket: () => state.waClient?.ws?.close?.(),
 			onError(stage, error) {
 				state.logger.warn({ error, stage }, "Shutdown cleanup step failed");

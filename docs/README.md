@@ -12,7 +12,7 @@ WhatsAppToDiscord (WA2DC) is a self-hosted bridge between WhatsApp and Discord. 
 - Direct chats, groups, broadcasts, newsletters, and WhatsApp Status notifications
 - WhatsApp chats into regular Discord channels or forum threads
 
-WhatsApp call audio and video cannot be bridged because WhatsApp Web does not expose those live streams. WA2DC can only post call notifications.
+The 2.7 beta adds optional [WhatsApp voice calls](configuration.md#voice-calls) in private Discord voice rooms. Video stays on WhatsApp.
 
 ## Choose an installation
 

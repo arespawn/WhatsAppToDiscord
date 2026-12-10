@@ -196,3 +196,7 @@ Continue with [Configuration](configuration.md) and the [Slash Command Reference
   <summary>14. Historical control channel and QR code</summary>
   <img src="_media/11.jpg" alt="Historical Discord control channel with an expired WhatsApp QR code" />
 </details>
+
+## Optional calling beta
+
+Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) for the extra bot permissions and operator list. Keep the matching runtime archive alongside a packaged install.

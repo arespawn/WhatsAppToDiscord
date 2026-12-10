@@ -132,7 +132,7 @@ Yes, but it uses unofficial WhatsApp Web integration and could be affected by ac
 
 ### Can WhatsApp calls be bridged to Discord?
 
-No. WhatsApp Web does not expose live call audio or video streams. WA2DC can only post incoming or missed call notifications.
+Yes, in the 2.7 beta. Enable [voice calls](configuration.md#voice-calls) to answer or place a WhatsApp call in Discord. You can answer video offers with audio. To see or send video, use WhatsApp. If the bot cannot move you, join the room from its private reply. Discord audio reception is experimental.
 
 ### How are packaged updates rolled back?
 

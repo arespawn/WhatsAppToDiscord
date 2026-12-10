@@ -86,3 +86,17 @@ Official container releases publish immutable version tags plus the moving `late
 The packaged watchdog automatically restores the previous executable and runtime sidecar after two nonzero startup exits inside the 120-second update-validation window.
 
 Stable checks use GitHub's latest stable-release endpoint and never select a prerelease. The `unstable` channel follows beta releases only and scans enough release history to handle long beta cycles. WA2DC never offers an older release when the installed version is newer. Releases from `v2.5.0-beta.1` onward require the signed update manifest as well as the individual asset signatures; earlier releases retain the fixed legacy signature flow for compatibility.
+
+## Voice calls
+
+In the 2.7 beta, a server administrator can run these commands in the control channel.
+
+1. Give the bot View Channel, Read Message History, Send Messages, Send Messages in Threads, Manage Channels, Manage Roles, Connect, Speak and Use Voice Activity. Move Members lets it move someone who is already in voice on this server. Allow outbound UDP for Discord and WhatsApp.
+2. Run `/calloperator action:add role:@Team` or choose `/callaccess mode:everyone`. Operators start, answer and decline calls. Both modes require access to the conversation. Initially the operator list is empty.
+3. Run `/calls enabled:true` and check `/callstatus`. Use `/calls enabled:false` to stop live calls.
+
+Only bidirectional, whitelisted direct chats are eligible. One call can run at a time. Use **Answer** or `/call` in the linked chat. If you are outside voice, click the private room link and join before the offer expires. **Decline** asks for confirmation because it stops ringing on all WhatsApp devices. Video offers can be answered with audio only.
+
+Anyone who can view and read the linked channel or forum thread can click **Join call** and talk to the WhatsApp contact. The bot grants access individually. Discord administrators can bypass channel permissions. If someone enters outside this flow the bridge stops. When the controller leaves, the longest-connected eligible member takes over. Without a successor the call ends. Use **Hang up** or `/hangup` in the linked conversation to end it for everyone.
+
+Voice reception depends on Discord behavior that can change. Test both directions in a private chat before relying on it. Unsupported group calls and disabled live calling retain normal phone notifications.

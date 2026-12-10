@@ -33,3 +33,5 @@ Operators should restrict Discord access, protect `.env`, databases, logs, downl
 Deleting a local WA2DC installation does not delete copies already delivered to WhatsApp, Discord, recipients, backups, or external logs controlled by those services or users.
 
 Optional voice calls decrypt and re-encode live audio on the bridge host. Participants in the temporary Discord room and the WhatsApp contact can hear one another. Everyone with linked-chat access can join a connected call. Inform callers about participants. WA2DC does not record human conversations.
+
+If enabled, voicemail answers eligible calls, plays a prompt and tone, then captures the caller's message in memory. It uploads the recording to the linked Discord conversation where members with access can play or download it. Discord controls retention of uploaded files. Operators can replace greetings and configure automatic text or voice replies to missed calls. The bridge stores custom greetings and hashed caller cooldowns in SQLite. Built-in audio requires no external speech service.

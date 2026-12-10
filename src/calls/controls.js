@@ -32,13 +32,12 @@ export function card(session, config) {
 				ButtonStyle.Success,
 			);
 		if (config.enabled) controls("decline", "Decline", ButtonStyle.Danger);
+		if (config.receptionist) {
+			controls("mail", "Send to voicemail");
+			detail += `\nVoicemail <t:${Math.ceil(session.deadline / 1000)}:R>.`;
+		}
 	} else if (phase === "active") {
-		detail =
-			"Connected <t:" +
-			Math.floor(session.started / 1000) +
-			":R> · Managed by <@" +
-			controller +
-			">\nJoining shares your microphone with WhatsApp.";
+		detail = `Connected <t:${Math.floor(session.started / 1000)}:R> · Managed by <@${controller}>\nJoining shares your microphone with WhatsApp.`;
 		controls("join", "Join call", ButtonStyle.Success);
 		controls("hangup", "Hang up", ButtonStyle.Danger);
 	} else if (phase === "waiting" || phase === "connecting") {

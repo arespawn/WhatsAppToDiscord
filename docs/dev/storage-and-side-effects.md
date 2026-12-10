@@ -89,3 +89,5 @@ The official entrypoint may create the configured storage directory, recursively
 Never commit or attach real `.env` values, Discord tokens, database passphrases, WhatsApp QR/pairing codes, auth/session blobs, production databases, contact exports, message payloads, logs, downloads, or `.oldVersion` artifacts. Tests must use isolated temporary storage and synthetic credentials.
 
 Call settings live under `Calls` in settings. The `callRooms` app-state record maps temporary voice channel IDs to the creating bot ID. Delete only tracked voice rooms with the matching bot overwrite after an interrupted session. Human voice traffic is processed in memory.
+
+The SQLite app-state keys `callGreeting.live` and `callGreeting.reply` hold optional base64 audio overrides. Empty values restore built-ins. `callReplies` holds SHA-256 digests of account and caller identifiers with expiry timestamps. Expired entries are pruned on the next reply attempt. All use the existing app-state encryption settings. Voicemail PCM is bounded in RAM and sent directly to Discord as a WAV. No local recording, download entry or public download link is created.

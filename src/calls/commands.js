@@ -5,8 +5,9 @@ import {
 import state from "../state.js";
 import storage from "../storage.js";
 import { calls } from "./bridge.js";
+import { changeGreeting, greeting } from "./greetings.js";
 import { requiredPermissions } from "./room.js";
-import { normalizeCalls } from "./settings.js";
+import { defaultMissedText, normalizeCalls } from "./settings.js";
 
 const option = (type, name, description, required = false, extra = {}) => ({
 	type,
@@ -48,7 +49,125 @@ function admin(description, options, execute) {
 		},
 	};
 }
+const mailStatus = (c) =>
+	`Voicemail ${c.receptionist ? "on" : "off"} · Pick up after ${c.ringSeconds}s · Record up to ${c.recordSeconds}s · Missed-call reply ${c.reply} · Cooldown ${c.cooldownMinutes} min`;
 export const callCommands = {
+	voicemail: admin(
+		"Turn automatic pickup and voicemail recording on or off.",
+		[toggle],
+		(c, o) => {
+			c.receptionist = o.getBoolean("enabled");
+			return c.receptionist
+				? "Voicemail is on. Check /voicemailpreview and /callstatus."
+				: "Voicemail is off. Missed-call replies have their own setting.";
+		},
+	),
+	voicemailsettings: admin(
+		"Configure voicemail timing and automatic missed-call replies.",
+		[
+			option(
+				Type.Integer,
+				"ring_seconds",
+				"Seconds to wait before pickup",
+				false,
+				{ min_value: 5, max_value: 45 },
+			),
+			option(
+				Type.Integer,
+				"record_seconds",
+				"Maximum voicemail length in seconds",
+				false,
+				{ min_value: 10, max_value: 180 },
+			),
+			option(
+				Type.String,
+				"reply",
+				"WhatsApp follow-up after a missed or declined call",
+				false,
+				choices("off", "text", "voice"),
+			),
+			option(
+				Type.Integer,
+				"cooldown_minutes",
+				"Minimum time between replies to the same caller",
+				false,
+				{ min_value: 1, max_value: 1440 },
+			),
+		],
+		(c, o) => {
+			c.ringSeconds = o.getInteger("ring_seconds") ?? c.ringSeconds;
+			c.recordSeconds = o.getInteger("record_seconds") ?? c.recordSeconds;
+			c.cooldownMinutes = o.getInteger("cooldown_minutes") ?? c.cooldownMinutes;
+			c.reply = o.getString("reply") ?? c.reply;
+			return mailStatus(c);
+		},
+	),
+	missedtext: admin(
+		"Customize the WhatsApp text sent after a missed or declined call.",
+		[
+			option(Type.String, "text", "Your message", false, {
+				max_length: 1500,
+				min_length: 1,
+			}),
+			option(Type.Boolean, "reset", "Restore the bilingual default"),
+		],
+		(c, o) => {
+			const text = o.getString("text")?.trim();
+			const reset = o.getBoolean("reset");
+			if (Boolean(text) === Boolean(reset))
+				return { content: "Provide a message or choose reset." };
+			c.text = reset ? defaultMissedText : text;
+			return "Text saved. Use /voicemailsettings reply:text to send it.";
+		},
+	),
+	voicemailpreview: admin(
+		"Preview both greetings and the missed-call text without placing a call.",
+		[],
+		(c) => {
+			const files = [
+				{ attachment: greeting("live"), name: "greeting.wav" },
+				{ attachment: greeting("reply"), name: "missed-call.ogg" },
+			];
+			if (
+				files.some(
+					(file) =>
+						file.attachment.length > state.settings.DiscordFileSizeLimit,
+				)
+			)
+				return { content: "The audio exceeds your Discord upload limit." };
+			return {
+				content: `${mailStatus(c)}\n\n${c.text}`,
+				allowedMentions: { parse: [] },
+				files,
+			};
+		},
+	),
+	voicemailgreeting: admin(
+		"Replace a recording or restore the built-in voice.",
+		[
+			option(
+				Type.String,
+				"kind",
+				"Greeting to change",
+				true,
+				choices("live", "reply"),
+			),
+			option(
+				Type.Attachment,
+				"file",
+				"16 kHz mono PCM WAV for calls or mono Ogg Opus for replies",
+			),
+			option(Type.Boolean, "reset", "Restore the bilingual recording"),
+		],
+		async (_c, o) => ({
+			content: await changeGreeting(
+				o.getString("kind"),
+				o.getAttachment("file"),
+				o.getBoolean("reset"),
+			),
+		}),
+	),
+
 	call: {
 		description: "Start a WhatsApp voice call in this linked direct chat.",
 		async execute(ctx) {
@@ -157,6 +276,7 @@ export const callCommands = {
 						" · " +
 						(calls.current?.phase ?? "idle"),
 					`Routing ${state.settings.oneWay}`,
+					mailStatus(c),
 					missing.length
 						? `Missing guild permissions — ${missing.join(", ")}`
 						: "Voice room permissions ready.",

@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
+import { PermissionFlagsBits as P } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
 import { card, confirmDecline } from "./controls.js";
+import { sendMissedReply } from "./replies.js";
 import {
 	canControl,
 	canRead,
@@ -13,6 +15,7 @@ import {
 	moveOrLink,
 	recoverRooms,
 } from "./room.js";
+import { playGreeting, recordMessage } from "./voicemail.js";
 
 const direct = (jid) =>
 	utils.whatsapp.isPhoneJid(jid) || utils.whatsapp.isLidJid(jid);
@@ -23,7 +26,9 @@ const linkKey = (jid) =>
 const config = () => state.settings.Calls;
 const permitted = () =>
 	!state.shutdownRequested && state.settings.oneWay === "bidirectional";
-const eligible = () => permitted() && config().enabled;
+const eligible = () =>
+	permitted() &&
+	(config().enabled || config().receptionist || config().reply !== "off");
 const allowed = (jid, alt) =>
 	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
 const sessionFor = (jid, target, offer = null) => ({
@@ -36,7 +41,7 @@ const sessionFor = (jid, target, offer = null) => ({
 	invited: new Set(),
 	participants: new Set(),
 	updates: Promise.resolve(),
-	deadline: Date.now() + 45000,
+	received: Date.now(),
 });
 
 export class CallBridge {
@@ -45,7 +50,11 @@ export class CallBridge {
 		openRoom = createRoom,
 		removeRoom = deleteRoom,
 		connectAudio = bridgeAudio,
+		greet = playGreeting,
 	} = {}) {
+		this.greet = greet;
+		this.resolving = new Map();
+		this.unanswered = new Map();
 		this.runtime = runtime;
 		this.openRoom = openRoom;
 		this.removeRoom = removeRoom;
@@ -68,6 +77,7 @@ export class CallBridge {
 					manager,
 					id,
 					reason === "offline" ? "Offline" : "Missed call",
+					reason !== "offline",
 				),
 			);
 			manager.on("endedElsewhere", (id, outcome) =>
@@ -77,6 +87,7 @@ export class CallBridge {
 					outcome === "accepted"
 						? "Answered on another device"
 						: "Declined on another device",
+					outcome === "rejected",
 				),
 			);
 		} catch {
@@ -88,6 +99,7 @@ export class CallBridge {
 		const manager = this.manager;
 		this.socket = null;
 		this.manager = null;
+		this.unanswered.clear();
 		await Promise.allSettled([
 			this.finish(this.current, "Disconnected"),
 			manager?.destroy(),
@@ -99,6 +111,7 @@ export class CallBridge {
 		if (!eligible()) {
 			const manager = this.manager;
 			this.manager = null;
+			this.unanswered.clear();
 			await Promise.allSettled([
 				this.finish(this.current, "Calling disabled"),
 				manager?.destroy(),
@@ -106,7 +119,14 @@ export class CallBridge {
 			return;
 		}
 		this.attach(socket);
+		const s = this.current;
+		if (s?.phase === "voicemail" && !config().receptionist)
+			return this.finish(s, "Voicemail disabled");
 		this.reconcile();
+		if (this.current && s?.offer && ["ringing", "waiting"].includes(s.phase)) {
+			this.schedule(s);
+			await this.display(s);
+		}
 	}
 	async recover(guild) {
 		if (guild) await recoverRooms(guild, this.current?.room?.id);
@@ -122,8 +142,10 @@ export class CallBridge {
 		);
 	}
 	valid(s) {
+		return this.current === s && this.routable(s);
+	}
+	routable(s) {
 		return (
-			this.current === s &&
 			eligible() &&
 			allowed(s.jid, s.alt) &&
 			s.target.guild.id === state.settings.GuildID &&
@@ -132,6 +154,21 @@ export class CallBridge {
 	}
 	async incoming(offer, manager) {
 		if (manager !== this.manager || offer.isGroup || !eligible()) return;
+		if (
+			this.unanswered.has(offer.id) ||
+			this.resolving.has(offer.id) ||
+			this.current?.offer?.id === offer.id
+		)
+			return;
+		const pending = { received: Date.now(), manager };
+		this.resolving.set(offer.id, pending);
+		try {
+			await this.resolveOffer(offer, manager, pending);
+		} finally {
+			this.resolving.delete(offer.id);
+		}
+	}
+	async resolveOffer(offer, manager, pending) {
 		const [primary, alternate] = await utils.whatsapp.hydrateJidPair(
 			offer.caller,
 			offer.callerPn,
@@ -152,21 +189,35 @@ export class CallBridge {
 		)
 			return;
 		if (this.current?.offer?.id === offer.id) return;
+		const s = sessionFor(jid, target, offer);
+		s.alt = alt;
+		s.received = pending.received;
+		if (pending.notice) {
+			s.phase = "done";
+			s.status = pending.notice.status;
+			if (pending.notice.reply) this.reply(s);
+			await this.display(s);
+			return;
+		}
 		if (!manager.ringing.has(offer.id)) return;
 		if (this.current) {
+			this.watchMissed(s);
 			await target.send(
 				"Incoming WhatsApp call while the bridge is busy. Answer on your phone.",
 			);
 			return;
 		}
-		const s = sessionFor(jid, target, offer);
-		s.alt = alt;
+
 		this.current = s;
 		this.schedule(s);
 		await this.display(s);
 	}
 	schedule(s) {
 		clearTimeout(s.timer);
+		s.deadline =
+			s.received +
+			(s.offer ? (config().receptionist ? config().ringSeconds : 75) : 45) *
+				1000;
 		s.timer = setTimeout(
 			() => safe(this.expire(s)),
 			Math.max(0, s.deadline - Date.now()),
@@ -174,16 +225,58 @@ export class CallBridge {
 	}
 	async expire(s) {
 		if (this.current !== s || !["waiting", "ringing"].includes(s.phase)) return;
+		if (
+			s.offer &&
+			config().receptionist &&
+			this.valid(s) &&
+			this.manager?.ringing.has(s.offer.id)
+		)
+			return this.voicemail(s);
 		await this.finish(s, s.offer ? "No answer in Discord" : "Cancelled");
 	}
-	notice(manager, id, status) {
+	reply(s) {
+		if (this.routable(s) && s.offer && config().reply !== "off")
+			safe(sendMissedReply(this.socket, s, config()));
+	}
+	watchMissed(s) {
+		if (!this.validOffer(s) || config().reply === "off") return;
+		const id = s.offer.id;
+		this.unanswered.set(id, s);
+		setTimeout(() => {
+			if (this.unanswered.get(id) === s) this.unanswered.delete(id);
+		}, 75000).unref();
+	}
+	validOffer(s) {
+		return s.offer && this.manager?.ringing.has(s.offer.id) && this.routable(s);
+	}
+	notice(manager, id, status, reply = false) {
+		if (manager !== this.manager) return;
+		const waiting = this.unanswered.get(id);
+		if (waiting) {
+			this.unanswered.delete(id);
+			if (reply) this.reply(waiting);
+			return;
+		}
+		const pending = this.resolving.get(id);
+		if (pending?.manager === manager) pending.notice = { status, reply };
 		const s = this.current;
+		if (
+			this.manager === manager &&
+			s?.offer?.id === id &&
+			s.phase === "voicemail" &&
+			!s.call
+		) {
+			if (reply) this.reply(s);
+			safe(this.finish(s, status));
+			return;
+		}
 		if (
 			this.manager !== manager ||
 			s?.offer?.id !== id ||
 			!["ringing", "waiting", "declining", "connecting"].includes(s.phase)
 		)
 			return;
+		if (reply && s.phase !== "connecting") this.reply(s);
 		safe(this.finish(s, status));
 	}
 	display(s) {
@@ -255,12 +348,17 @@ export class CallBridge {
 		}
 		if (s.phase !== "ringing" || !this.manager.ringing.has(s.offer.id))
 			return "This action is no longer available.";
+		if (action === "mail" && config().receptionist) {
+			safe(this.voicemail(s));
+			return "Sending to voicemail.";
+		}
 		if (!config().enabled) return "Live calling is disabled.";
 		if (action === "decline") return confirmDecline(token);
 		if (action === "confirm") {
 			s.phase = "declining";
 			try {
 				await s.offer.reject();
+				if (this.current === s) this.reply(s);
 				await this.finish(s, "Declined");
 				return "Declined on all devices.";
 			} catch {
@@ -270,6 +368,103 @@ export class CallBridge {
 		}
 		if (action === "answer") return this.claim(s, member);
 		return "This action is no longer available.";
+	}
+	async voicemail(s) {
+		if (
+			!this.valid(s) ||
+			!config().receptionist ||
+			!["waiting", "ringing"].includes(s.phase)
+		)
+			return;
+		s.phase = "voicemail";
+		clearTimeout(s.timer);
+		s.controller = null;
+		s.status = "Connecting to voicemail…";
+		s.abort = new AbortController();
+		const { signal } = s.abort;
+		try {
+			await this.closeRoom(s);
+			await this.display(s);
+			const bot = s.target.guild.members.me;
+			if (
+				!s.message ||
+				!bot ||
+				!s.target
+					.permissionsFor(bot)
+					?.has([
+						P.ViewChannel,
+						P.AttachFiles,
+						s.target.isThread?.() ? P.SendMessagesInThreads : P.SendMessages,
+					]) ||
+				state.settings.DiscordFileSizeLimit < 32044
+			) {
+				if (this.current === s) this.watchMissed(s);
+				return this.finish(
+					s,
+					"Voicemail unavailable. Check Discord attachment permissions.",
+				);
+			}
+			if (
+				!this.valid(s) ||
+				!config().receptionist ||
+				!this.manager?.ringing.has(s.offer.id)
+			)
+				return this.finish(s, "Missed call");
+			const call = await s.offer.accept({ video: false });
+			if (!this.valid(s) || signal.aborted) return call.hangup();
+			s.call = call;
+			call.on("error", warn);
+			call.once("ended", () => s.abort.abort());
+			const { voip } = this.media;
+			await voip.entersState(
+				call,
+				voip.CallStatus.Active,
+				AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+			);
+			if (signal.aborted || !this.valid(s)) return this.finish(s, "Call ended");
+			s.status = "Playing the voicemail greeting";
+			safe(this.display(s));
+			await this.greet(voip, call, signal);
+			if (signal.aborted || !this.valid(s) || !config().receptionist)
+				return this.finish(s, "No message left");
+			s.status = "Recording voicemail";
+			safe(this.display(s));
+			const file = await recordMessage(
+				call.receiver.subscribe(),
+				config().recordSeconds,
+				state.settings.DiscordFileSizeLimit,
+				signal,
+			);
+			if (!this.valid(s)) return this.finish(s, "Voicemail stopped");
+			await call.hangup().catch(warn);
+			s.call = null;
+			if (!file) return this.finish(s, "No message left");
+			const payload = {
+				content: "📬 New WhatsApp voicemail",
+				files: [{ attachment: file, name: "voicemail.wav" }],
+				nonce: s.token.slice(0, 24),
+				enforceNonce: true,
+				allowedMentions: { parse: [] },
+			};
+			for (let i = 0; i < 2; i++) {
+				if (!this.valid(s)) return this.finish(s, "Voicemail stopped");
+				try {
+					await s.target.send(payload);
+					return this.finish(s, "Voicemail received");
+				} catch {
+					if (i === 1)
+						return this.finish(
+							s,
+							"Couldn’t upload voicemail. The recording was discarded.",
+						);
+				}
+			}
+		} catch {
+			await this.finish(
+				s,
+				signal.aborted ? "No message left" : "Voicemail unavailable",
+			);
+		}
 	}
 	async claim(s, member) {
 		s.phase = "waiting";
@@ -460,6 +655,7 @@ export class CallBridge {
 		this.current = null;
 		s.phase = "done";
 		s.status = status;
+		s.abort?.abort();
 		clearTimeout(s.timer);
 		await Promise.allSettled([
 			this.closeRoom(s),

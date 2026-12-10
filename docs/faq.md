@@ -149,3 +149,7 @@ In-app self-update is supported for Linux x64, Linux ARM64, macOS Intel, and Win
 ### How do I build a binary?
 
 Install Node.js 24.22.1–24.x or 26.12.1 and newer, run `npm ci`, then `npm run build:bin`. Output is written to `build/`, including the executable and `runtime/` sidecar. `npm run build:bin:smoke` also runs the packaged smoke test. Full packaging constraints live in [Testing and Release](dev/testing-and-release.md).
+
+### Can callers leave a message?
+
+Yes. Enable [voicemail](configuration.md#voicemail-and-missed-calls) for a Greek and English greeting and a recording in the linked Discord conversation. If the caller hangs up early or you decline, an optional WhatsApp text or voice note can ask them to reply in chat.

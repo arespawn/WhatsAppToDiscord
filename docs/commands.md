@@ -593,3 +593,33 @@ Usage: `/calloperator action:<add|remove|list> user:[user] role:[role]`
 Check settings, connection state and required server permissions from the control channel.
 
 Usage: `/callstatus`
+
+### `/voicemail`
+
+Turn the automatic receptionist on or off. It can answer even when Discord voice calling is disabled.
+
+Usage: `/voicemail enabled:<true|false>`
+
+### `/voicemailsettings`
+
+Choose how long to ring (5–45 seconds), how much audio to keep (10–180 seconds), the missed-call reply, and the minimum time between replies to one caller (1–1440 minutes).
+
+Usage: `/voicemailsettings ring_seconds:[seconds] record_seconds:[seconds] reply:[off|text|voice] cooldown_minutes:[minutes]`
+
+### `/missedtext`
+
+Set the WhatsApp text sent after a missed or declined call, up to 1,500 characters. Reset restores the Greek and English message. Changing the text leaves the recordings alone.
+
+Usage: `/missedtext text:[message] reset:[true]`
+
+### `/voicemailpreview`
+
+Post the current text and both audio files in the control channel for review. No call or WhatsApp message is sent.
+
+Usage: `/voicemailpreview`
+
+### `/voicemailgreeting`
+
+Upload a live greeting (mono 16 kHz 16-bit PCM WAV) or missed-call voice note (mono Ogg Opus), up to 90 seconds and 3 MiB. Use reset to restore the original.
+
+Usage: `/voicemailgreeting kind:<live|reply> file:[attachment] reset:[true]`

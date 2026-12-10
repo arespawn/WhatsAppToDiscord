@@ -99,4 +99,19 @@ Only bidirectional, whitelisted direct chats are eligible. One call can run at a
 
 Anyone who can view and read the linked channel or forum thread can click **Join call** and talk to the WhatsApp contact. The bot grants access individually. Discord administrators can bypass channel permissions. If someone enters outside this flow the bridge stops. When the controller leaves, the longest-connected eligible member takes over. Without a successor the call ends. Use **Hang up** or `/hangup` in the linked conversation to end it for everyone.
 
-Voice reception depends on Discord behavior that can change. Test both directions in a private chat before relying on it. Unsupported group calls and disabled live calling retain normal phone notifications.
+Voice reception depends on Discord behavior that can change. Test both directions in a private chat before relying on it. Group calls retain normal notifications. With all three call features disabled, direct calls do too.
+
+## Voicemail and missed calls
+
+Live calling, automatic pickup and missed-call replies are independent. All three start off. A server administrator can configure them in the control channel. Give the bot **Attach Files** and permission to post in each linked conversation. Check who can read those channels before collecting messages.
+
+1. Run `/voicemailpreview` to hear the Greek and English recordings and read the default reply. The preview appears in the control channel.
+2. Run `/voicemail enabled:true` to answer after 20 seconds. The caller hears the greeting and a tone, then can leave up to 60 seconds of audio. **Send to voicemail** lets an operator skip the wait. Joining voice and connecting first cancels pickup. A video offer uses audio only.
+3. Run `/voicemailsettings reply:text` to ask callers who hang up early or get declined to send a text or voice message on WhatsApp. Use `reply:voice` for a voice note or `reply:off` for no follow-up. Replies from callers arrive in Discord like any other WhatsApp message.
+4. To change the timing, try `/voicemailsettings ring_seconds:15 record_seconds:90 cooldown_minutes:60`. WA2DC sends at most one automatic follow-up per caller during the cooldown. Answering elsewhere, offline call history and completed voicemail sessions do not trigger a reply.
+
+Use `/missedtext` to write your own text. Use `/voicemailgreeting` to replace either recording. Ask the caller to leave a recorded message after the tone in your live greeting. WA2DC adds the tone. Audio plays locally without a speech service or API key.
+
+The bot posts a WAV file to the linked Discord chat or thread. It stops after five seconds of quiet following speech, ten seconds without speech, hangup or the configured limit, whichever comes first. Silence is discarded. The Discord upload limit can shorten recordings. WA2DC keeps no local copy after delivery or upload failure. Deleting a voicemail in Discord follows Discord's retention policy. Make sure you have permission to collect and share voicemail where you operate.
+
+Use `/voicemail enabled:false` to stop automatic pickup. Also set `/voicemailsettings reply:off` to stop automatic follow-ups. The same bidirectional routing, direct-chat and whitelist checks apply to all three options.

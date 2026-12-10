@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import { loadVoiceRuntime, mixFrame } from "../src/calls/audio.js";
 import { CallBridge } from "../src/calls/bridge.js";
 import { callCommands } from "../src/calls/commands.js";
+import { builtin } from "../src/calls/greetingFiles.js";
+import {
+	changeGreeting,
+	greeting,
+	isVoiceNote,
+	readWave,
+	wave,
+} from "../src/calls/greetings.js";
+import { sendMissedReply } from "../src/calls/replies.js";
 import { normalizeCalls } from "../src/calls/settings.js";
+import { playGreeting, recordMessage } from "../src/calls/voicemail.js";
+import sqliteStore from "../src/persistence/sqliteStore.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
@@ -31,7 +46,11 @@ function setup(t) {
 		destroy: async () => {},
 	});
 	const events = [];
-	const guild = { id: "10", client: { user: { id: "bot" } }, members: {} };
+	const guild = {
+		id: "10",
+		client: { user: { id: "bot" } },
+		members: { me: { id: "bot", voice: { channelId: "40" } } },
+	};
 	const target = {
 		guild,
 		id: "30",
@@ -83,7 +102,10 @@ function setup(t) {
 		removeRoom,
 		connectAudio: () => audio,
 	});
-	bridge.attach({});
+	bridge.attach({
+		user: { id: "444:1@s.whatsapp.net" },
+		sendMessage: t.mock.fn(async () => {}),
+	});
 	const interaction = (id) => ({
 		member: member(id),
 		channel: target,
@@ -239,4 +261,217 @@ test("live relay loads, mixes signed PCM without wraparound and round-trips an O
 	} finally {
 		codec.delete();
 	}
+});
+
+async function db(t) {
+	const previous = sqliteStore.getStorageDir();
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wa2dc-calls-"));
+	sqliteStore.setStorageDir(dir);
+	await sqliteStore.init();
+	t.after(async () => {
+		sqliteStore.close();
+		sqliteStore.setStorageDir(previous);
+		await fs.rm(dir, { recursive: true, force: true });
+	});
+}
+test("missed and declined replies honor early hangups, sender tracking and the SQLite cooldown", async (t) => {
+	await db(t);
+	const { bridge, manager, offer, action } = setup(t);
+	const c = state.settings.Calls;
+	c.reply = "text";
+	c.text = "Send a voice note or a text.";
+	const incoming = bridge.incoming(offer, manager);
+	manager.emit("missed", offer.id, "remote");
+	await incoming;
+	const sent = bridge.socket.sendMessage.mock;
+	assert.equal(sent.callCount(), 1);
+	const [to, body, options] = sent.calls[0].arguments;
+	assert.equal(to, jid);
+	assert.deepEqual(body, { text: c.text });
+	assert.ok(state.sentMessages.delete(options.messageId));
+	sqliteStore.close();
+	await sqliteStore.init();
+	await bridge.incoming(offer, manager);
+	await action("1", "confirm");
+	assert.equal(sent.callCount(), 1);
+	assert.equal(offer.reject.mock.callCount(), 1);
+	sqliteStore.setAppState("callReplies", "{}");
+	await bridge.incoming(offer, manager);
+	await action("1", "confirm");
+	manager.emit("missed", offer.id, "remote");
+	assert.equal(sent.callCount(), 2);
+	state.sentMessages.delete(sent.calls[1].arguments[2].messageId);
+});
+
+test("reply-only mode excludes pickups elsewhere, offline events, disabled routes and groups", async (t) => {
+	await db(t);
+	const { bridge, manager, offer } = setup(t);
+	Object.assign(state.settings.Calls, { enabled: false, reply: "text" });
+	await bridge.refresh();
+	await bridge.incoming({ ...offer, isGroup: true }, manager);
+	assert.ok(!bridge.current);
+	for (const [event, status] of [
+		["missed", "offline"],
+		["endedElsewhere", "accepted"],
+	]) {
+		await bridge.incoming(offer, manager);
+		manager.emit(event, offer.id, status);
+		assert.equal(bridge.current, null);
+	}
+	await bridge.incoming(offer, manager);
+	state.settings.oneWay = "to-discord";
+	manager.emit("missed", offer.id, "remote");
+	assert.equal(bridge.socket.sendMessage.mock.callCount(), 0);
+	state.settings.oneWay = "bidirectional";
+	await bridge.incoming(offer, manager);
+	manager.emit("endedElsewhere", offer.id, "rejected");
+	assert.equal(bridge.socket.sendMessage.mock.callCount(), 1);
+	state.sentMessages.delete(
+		bridge.socket.sendMessage.mock.calls[0].arguments[2].messageId,
+	);
+});
+
+test("automatic pickup waits for the tone and delivers a partial caller message on hangup", async (t) => {
+	const { bridge, manager, offer, call, events, action } = setup(t);
+	Object.assign(state.settings.Calls, {
+		enabled: false,
+		receptionist: true,
+		ringSeconds: 5,
+	});
+	const stream = new PassThrough();
+	call.receiver = { subscribe: t.mock.fn(() => stream) };
+	const ready = Promise.withResolvers();
+	bridge.greet = () => ready.promise;
+	await bridge.incoming(offer, manager);
+	const s = bridge.current;
+	assert.equal(s.deadline - s.received, 5000);
+	assert.match(await action("3", "mail"), /operators/);
+	const recording = bridge.expire(s);
+	await flush();
+	assert.equal(offer.accept.mock.callCount(), 1);
+	assert.equal(call.receiver.subscribe.mock.callCount(), 0);
+	assert.match(await action("1", "answer"), /no longer/);
+	ready.resolve();
+	await flush();
+	assert.equal(call.receiver.subscribe.mock.callCount(), 1);
+	for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(640, 12));
+	call.emit("ended");
+	await recording;
+	const files = events.flatMap((event) => event.files ?? []);
+	assert.equal(files.length, 1);
+	assert.equal(files[0].attachment.readUInt32LE(40), 12 * 640);
+	assert.equal(bridge.current, null);
+	assert.equal(bridge.socket.sendMessage.mock.callCount(), 0);
+});
+
+test("turning the receptionist off cancels pickup and loss of attachment permission fails closed", async (t) => {
+	const { bridge, manager, offer, target } = setup(t);
+	state.settings.Calls.receptionist = true;
+	await bridge.incoming(offer, manager);
+	const s = bridge.current;
+	state.settings.Calls.receptionist = false;
+	await bridge.refresh();
+	await bridge.expire(s);
+	assert.equal(offer.accept.mock.callCount(), 0);
+	state.settings.Calls.receptionist = true;
+	await bridge.incoming(offer, manager);
+	target.guild.members.me.blocked = true;
+	await bridge.expire(bridge.current);
+	assert.equal(offer.accept.mock.callCount(), 0);
+});
+
+test("voicemail drops silence, stops at the upload limit, and trims excess quiet", async () => {
+	const capture = async (n, level, limit = 200000) => {
+		const audio = new PassThrough();
+		const result = recordMessage(
+			audio,
+			10,
+			limit,
+			new AbortController().signal,
+		);
+		for (let i = 0; i < n && !audio.destroyed; i++)
+			audio.write(Buffer.alloc(640, level));
+		if (!audio.destroyed) audio.end(Buffer.alloc(32000));
+		return result;
+	};
+	assert.equal(await capture(50, 0), null);
+	assert.equal(await capture(1, 12), null);
+	assert.equal((await capture(70, 12, 32044)).length, 32044);
+	assert.equal((await capture(10, 12)).length, 44 + 6400 + 16000);
+});
+
+test("real player sends a mono greeting followed by a tone and rejects incomplete playout", async () => {
+	const { voip } = loadVoiceRuntime();
+	const frames = [];
+	const sink = { ready: () => true, writeFrame: (frame) => frames.push(frame) };
+	const call = {
+		subscribe(player) {
+			player.subscribe(sink);
+			return { unsubscribe: () => player.unsubscribe(sink) };
+		},
+	};
+	const source = wave(Buffer.alloc(16000));
+	await playGreeting(voip, call, new AbortController().signal, source);
+	assert.ok(frames.length >= 16);
+	assert.ok(
+		frames.slice(-5).some((frame) => frame.some((sample) => sample !== 0)),
+	);
+	sink.ready = () => false;
+	await assert.rejects(
+		playGreeting(voip, call, new AbortController().signal, source),
+		/interrupted/,
+	);
+});
+
+test("bundled prompts, preview, custom audio and PTT replies use the expected formats", async (t) => {
+	await db(t);
+	const { bridge } = setup(t);
+	assert.ok(readWave(builtin("live")));
+	assert.ok(isVoiceNote(builtin("reply")));
+	assert.equal(readWave(builtin("reply")), null);
+	assert.equal(isVoiceNote(builtin("live")), false);
+	assert.equal(isVoiceNote(builtin("reply").subarray(0, 55)), false);
+	const wav = wave(Buffer.alloc(32000, 2));
+	t.mock.method(globalThis, "fetch", async () => new Response(wav));
+	await changeGreeting(
+		"live",
+		{ url: "https://cdn.discordapp.com/attachments/1/2/a.wav" },
+		false,
+	);
+	assert.deepEqual(greeting("live"), wav);
+	await changeGreeting("live", null, true);
+	assert.deepEqual(greeting("live"), builtin("live"));
+	await sendMissedReply(
+		bridge.socket,
+		{ jid, alt: "123@lid" },
+		{ reply: "voice", cooldownMinutes: 60 },
+	);
+	await sendMissedReply(
+		bridge.socket,
+		{ jid: "123@lid" },
+		{ reply: "text", cooldownMinutes: 60 },
+	);
+	const sent = bridge.socket.sendMessage.mock;
+	assert.equal(sent.callCount(), 1);
+	const [, note, options] = sent.calls[0].arguments;
+	assert.equal(note.ptt, true);
+	assert.ok(isVoiceNote(note.audio));
+	state.sentMessages.delete(options.messageId);
+});
+
+test("a second caller gets a missed reply without interrupting an existing session", async (t) => {
+	await db(t);
+	const { bridge, manager, offer } = setup(t);
+	state.settings.Calls.reply = "text";
+	await bridge.incoming(offer, manager);
+	const second = { ...offer, id: "other", caller: "321@s.whatsapp.net" };
+	state.chats[second.caller] = { channelId: "30" };
+	manager.ringing.set(second.id, second);
+	await bridge.incoming(second, manager);
+	manager.emit("missed", second.id, "remote");
+	assert.equal(bridge.current.offer.id, offer.id);
+	const sent = bridge.socket.sendMessage.mock;
+	assert.equal(sent.callCount(), 1);
+	assert.equal(sent.calls[0].arguments[0], second.caller);
+	state.sentMessages.delete(sent.calls[0].arguments[2].messageId);
 });

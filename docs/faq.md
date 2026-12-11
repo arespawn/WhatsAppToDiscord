@@ -155,6 +155,12 @@ Find **WhatsApp call progress** in the log. Match entries by `sequence` and `dir
 
 For support, share only the relevant call progress entries after checking them for sensitive information. Keep full logs, pairing codes and storage private.
 
+### Does an MLow frame warning mean my call failed?
+
+A warning about a 10 ms frame means the WhatsApp audio decoder skipped a frame it cannot play safely. If you both hear clear speech and the call stays connected, no action is needed. The decoder reports the first skip and then every hundredth, so the warning count is not a count of lost frames.
+
+If you hear dropouts, note which side heard them and when. Check the nearby `audioProgress` entries for changes in the input and output counts. A relay timeout happens earlier, before audio starts.
+
 ### How are packaged updates rolled back?
 
 `/update` first downloads the complete executable/runtime pair to a private staging directory. It verifies the signed release manifest, size, SHA-256 hash, and RSA signature of each asset before changing the installation. It then keeps the previous executable and matching runtime sidecar when possible. `/rollback` restores them manually; the watchdog also rolls back automatically after an unhealthy updated startup. Docker users should pin or pull an older image tag, and source users should check out an older revision.

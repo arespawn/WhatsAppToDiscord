@@ -27,6 +27,7 @@ const state = {
 	sentPins: new Set(),
 	goccRuns: {},
 	updateInfo: null,
+	runtimeWarning: null,
 	version: "",
 	shutdownRequested: false,
 };

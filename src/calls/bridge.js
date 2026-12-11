@@ -5,6 +5,8 @@ import state from "../state.js";
 import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
 import { card, confirmDecline } from "./controls.js";
+import { callEnded, logCall, observeCall } from "./diagnostics.js";
+import { createRelayDialer } from "./relay.js";
 import { sendMissedReply } from "./replies.js";
 import {
 	canControl,
@@ -31,7 +33,9 @@ const eligible = () =>
 	(config().enabled || config().receptionist || config().reply !== "off");
 const allowed = (jid, alt) =>
 	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
+let nextSequence = 0;
 const sessionFor = (jid, target, offer = null) => ({
+	sequence: ++nextSequence,
 	jid,
 	target,
 	offer,
@@ -68,9 +72,23 @@ export class CallBridge {
 		if (!eligible() || this.manager) return;
 		try {
 			this.media = this.runtime();
-			const manager = this.media.voip.createCallManager(socket);
+			const { voip } = this.media;
+			const manager = voip.createCallManager(socket, {
+				dialRelay: createRelayDialer(voip, this, socket, this.media.transport),
+			});
+			this.engineIssue = null;
 			this.manager = manager;
-			manager.on("error", warn);
+			manager.on("error", () =>
+				state.logger?.warn?.("WhatsApp call manager reported an error."),
+			);
+			manager.ready?.catch(() => {
+				if (this.manager !== manager) return;
+				this.manager = null;
+				this.engineIssue =
+					"Could not initialize baileys-voip. Check the runtime and restart.";
+				state.logger?.warn?.(this.engineIssue);
+				safe(manager.destroy());
+			});
 			manager.on("incoming", (offer) => safe(this.incoming(offer, manager)));
 			manager.on("missed", (id, reason) =>
 				this.notice(
@@ -90,8 +108,13 @@ export class CallBridge {
 					outcome === "rejected",
 				),
 			);
-		} catch {
-			warn();
+		} catch (error) {
+			this.engineIssue = error.runtimePackage
+				? "Cannot load " +
+					error.runtimePackage +
+					". Check the runtime and restart."
+				: "Call engine initialization failed. Check the runtime and restart.";
+			state.logger?.warn?.(this.engineIssue);
 		}
 	}
 	async detach(socket = this.socket) {
@@ -293,8 +316,10 @@ export class CallBridge {
 		const target = interaction.channel;
 		const candidates = utils.discord.channelIdToJids(target.id);
 		const jid = candidates[0];
-		if (!this.manager || !permitted() || !config().enabled)
+		if (!permitted() || !config().enabled || !this.socket)
 			return "Calling is off or WhatsApp is disconnected.";
+		if (!this.manager)
+			return "The call engine is unavailable. Check /callstatus in the control channel.";
 		if (
 			candidates.length !== 1 ||
 			!allowed(jid) ||
@@ -598,29 +623,43 @@ export class CallBridge {
 		s.phase = "connecting";
 		clearTimeout(s.timer);
 		safe(this.display(s));
+		// The engine can dial the relay before it returns the call handle.
+		// Bound that wait separately from ringing and the later media wait.
+		s.abort = new AbortController();
+		logCall(s, s.offer ? "acceptStarted" : "placeStarted");
+		s.timer = setTimeout(
+			() => {
+				if (this.current === s && !s.call)
+					safe(this.finish(s, s.failure ?? "WhatsApp call setup timed out"));
+			},
+			s.offer ? 30000 : 45000,
+		);
 		try {
 			const call = s.offer
 				? await s.offer.accept({ video: false })
 				: await this.manager.place(s.jid, { video: false });
-			if (!this.valid(s)) {
+			clearTimeout(s.timer);
+			if (this.current !== s) {
 				await call.hangup();
 				return;
 			}
 			s.call = call;
+			if (!this.valid(s)) return this.finish(s, "Disconnected");
+			logCall(s, s.offer ? "acceptReturned" : "placeReturned");
 			const { voip } = this.media;
-			call.on("error", warn);
+			observeCall(s, call);
 			call.once("ended", (_, final) =>
-				safe(
-					this.finish(
-						s,
-						final?.endReason?.reason === "declined" ? "Declined" : "Call ended",
-					),
-				),
+				safe(this.finish(s, callEnded(s, final?.endReason))),
 			);
+			if (call.state?.status === "ended")
+				return this.finish(s, callEnded(s, call.state.endReason));
 			await voip.entersState(
 				call,
 				voip.CallStatus.Active,
-				s.offer ? 30000 : 45000,
+				AbortSignal.any([
+					s.abort.signal,
+					AbortSignal.timeout(s.offer ? 30000 : 45000),
+				]),
 			);
 			if (!this.valid(s) || s.phase !== "connecting" || !s.room)
 				return this.finish(s, "Disconnected");
@@ -630,9 +669,25 @@ export class CallBridge {
 				safe(this.finish(s, "Audio unavailable")),
 			);
 			this.reconcile();
+			if (!this.valid(s)) return;
+			logCall(s, "bridgeStarted");
+			s.progress = setInterval(() => logCall(s, "audioProgress"), 10000);
+			s.progress.unref();
 			await this.display(s);
-		} catch {
-			await this.finish(s, "Call didn’t connect");
+		} catch (error) {
+			if (this.current !== s) return;
+			if (!s.call) logCall(s, s.offer ? "acceptFailed" : "placeFailed");
+			const timeout =
+				error.name === "AbortError" || error.name === "TimeoutError";
+			await this.finish(
+				s,
+				s.failure ??
+					(s.phase === "active"
+						? "Audio bridge failed to start"
+						: timeout
+							? "Timed out waiting for WhatsApp audio"
+							: "Call didn’t connect"),
+			);
 		}
 	}
 	async closeRoom(s) {
@@ -650,18 +705,33 @@ export class CallBridge {
 			connection.destroy();
 		if (room) await this.removeRoom(room).catch(warn);
 	}
-	async finish(s, status) {
+	async finish(s, status, { waitForDiscord = true } = {}) {
 		if (!s || this.current !== s) return;
 		this.current = null;
+		clearInterval(s.progress);
+		if (s.call && s.phase !== "voicemail") logCall(s, status);
 		s.phase = "done";
 		s.status = status;
-		s.abort?.abort();
 		clearTimeout(s.timer);
-		await Promise.allSettled([
-			this.closeRoom(s),
-			s.call?.hangup(),
-			this.display(s),
-		]);
+		// Ask WhatsApp to hang up before closing the live transport. Cleanup
+		// continues independently if a Discord request is slow.
+		const hangup = Promise.allSettled([s.call?.hangup()]);
+		s.abort?.abort();
+		const cleanup = Promise.allSettled([this.closeRoom(s), this.display(s)]);
+		if (waitForDiscord) await Promise.all([hangup, cleanup]);
+		else {
+			let timer;
+			try {
+				await Promise.race([
+					hangup,
+					new Promise((resolve) => {
+						timer = setTimeout(resolve, 750);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		}
 	}
 }
 export const calls = new CallBridge();

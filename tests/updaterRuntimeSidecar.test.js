@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import * as tar from "tar";
 
+import { runtimeIssue, runtimePackages } from "../src/runtimeHealth.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
@@ -136,6 +137,35 @@ test("packaged updater installs the matching runtime sidecar archive", async (t)
 	}
 });
 
+async function makeRuntime(dir) {
+	const packages = {};
+	for (const name of runtimePackages) {
+		const root = path.join(dir, "node_modules", name);
+		await fsPromises.mkdir(root, { recursive: true });
+		packages[name] = "1.0.0";
+		await fsPromises.writeFile(
+			path.join(root, "package.json"),
+			JSON.stringify({ name, version: packages[name] }),
+		);
+		await fsPromises.writeFile(
+			path.join(root, "index.js"),
+			"module.exports = function() {};",
+		);
+	}
+	await fsPromises.writeFile(
+		path.join(dir, "package.json"),
+		JSON.stringify({
+			description: "bootstrapped runtime",
+			wa2dc: {
+				version: "v9.9.9",
+				platform: process.platform,
+				arch: process.arch,
+				packages,
+			},
+		}),
+	);
+}
+
 test("packaged startup bootstraps runtime sidecar when missing", async (t) => {
 	t.mock.method(os, "platform", () => "linux");
 	const tempDir = await fsPromises.mkdtemp(
@@ -168,33 +198,9 @@ test("packaged startup bootstraps runtime sidecar when missing", async (t) => {
 
 	try {
 		await fsPromises.writeFile(currentExePath, "binary");
-		await fsPromises.mkdir(
-			path.join(stagedRuntimeRoot, "runtime", "node_modules", "sharp"),
-			{ recursive: true },
-		);
-		await fsPromises.writeFile(
-			path.join(stagedRuntimeRoot, "runtime", "package.json"),
-			'{"private":true,"description":"bootstrapped runtime"}\n',
-		);
-		await fsPromises.writeFile(
-			path.join(
-				stagedRuntimeRoot,
-				"runtime",
-				"node_modules",
-				"sharp",
-				"index.js",
-			),
-			"module.exports = function sharp() {}; module.exports.default = module.exports;\n",
-		);
-		await fsPromises.writeFile(
-			path.join(
-				stagedRuntimeRoot,
-				"runtime",
-				"node_modules",
-				"sharp",
-				"package.json",
-			),
-			'{"name":"sharp","main":"index.js","version":"0.34.5"}\n',
+		await makeRuntime(path.join(stagedRuntimeRoot, "runtime"));
+		t.mock.method(utils.updater, "runtimeIssue", (dir, version) =>
+			runtimeIssue(dir, version, () => null),
 		);
 		await tar.create(
 			{
@@ -241,6 +247,59 @@ test("packaged startup bootstraps runtime sidecar when missing", async (t) => {
 			() => fsPromises.stat(`${runtimePath}.oldVersion`),
 			/ENOENT/,
 		);
+		const backup = `${runtimePath}.oldVersion`;
+		await fsPromises.mkdir(backup);
+		await fsPromises.writeFile(path.join(backup, "rollback"), "preserved");
+		const broken = path.join(runtimePath, "node_modules", "baileys-voip");
+		await fsPromises.rm(broken, { recursive: true });
+		let downloads = 0;
+		utils.updater.stageReleaseArtifacts = async (version, options) => {
+			downloads++;
+			assert.equal(version, "v9.9.9");
+			assert.equal(options.executable, false);
+			if (downloads === 1) throw new Error("release_asset_signature_invalid");
+			const directory = await fsPromises.mkdtemp(path.join(tempDir, "stage-"));
+			return { directory, runtimeArchivePath: archivePath };
+		};
+		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), false);
+		assert.match(state.runtimeWarning, /baileys-voip.*Restart online/);
+		assert.ok(fs.existsSync(path.join(runtimePath, "node_modules", "sharp")));
+		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), true);
+		assert.equal(state.runtimeWarning, null);
+		assert.ok(fs.existsSync(broken));
+		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), true);
+		assert.equal(downloads, 2);
+		assert.equal(
+			await fsPromises.readFile(path.join(backup, "rollback"), "utf8"),
+			"preserved",
+		);
+		assert.match(runtimeIssue(runtimePath, "v9.9.10"), /Outdated/);
+		const metadata = JSON.parse(
+			await fsPromises.readFile(path.join(runtimePath, "package.json")),
+		);
+		metadata.wa2dc.arch = "other";
+		await fsPromises.writeFile(
+			path.join(runtimePath, "package.json"),
+			JSON.stringify(metadata),
+		);
+		assert.match(runtimeIssue(runtimePath, "v9.9.9"), /wrong platform/);
+		t.mock.method(fsPromises, "rename", async (from, to) => {
+			if (to === runtimePath && path.basename(from) === "runtime")
+				throw new Error("swap denied");
+			return new Promise((resolve, reject) =>
+				fs.rename(from, to, (error) => (error ? reject(error) : resolve())),
+			);
+		});
+		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), false);
+		assert.match(
+			await fsPromises.readFile(path.join(runtimePath, "package.json"), "utf8"),
+			/"other"/,
+		);
+		assert.equal(
+			await fsPromises.readFile(path.join(backup, "rollback"), "utf8"),
+			"preserved",
+		);
+		state.runtimeWarning = null;
 	} finally {
 		if (originalProcessPkgDescriptor) {
 			Object.defineProperty(process, "pkg", originalProcessPkgDescriptor);

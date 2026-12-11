@@ -28,7 +28,8 @@ Create a dedicated WA2DC directory so the database, logs, and runtime files stay
    ```
 
    Substitute the downloaded filename as needed.
-4. Packaged releases can bootstrap the matching signed `runtime/` media sidecar automatically. If you install the sidecar manually, extract the release's matching runtime archive beside the executable as `runtime/`.
+4. Start online the first time. Supported packaged builds download and verify the signed `runtime/` for the executable's release and platform. After an update, startup checks the installed packages and repairs a missing, outdated or broken runtime. A healthy runtime needs no download.
+5. If repair fails, working features stay available. Restore internet access and restart to retry. For an offline install, use the matching `<executable>.runtime.tar.gz` from the same release. Extract it beside the executable so the file is at `runtime/package.json`. Keep `storage/` intact. See [runtime recovery](faq.md#how-do-i-refresh-the-packaged-runtime).
 
 Windows SmartScreen or antivirus tools may warn about an unfamiliar unsigned publisher. Verify that the file came from the project's release page and compare the published checksum before running it. See [Troubleshooting & FAQ](faq.md#why-is-the-binary-flagged-as-unknown-or-suspicious).
 
@@ -203,4 +204,4 @@ Continue with [Configuration](configuration.md) and the [Slash Command Reference
 
 ## Optional calling beta
 
-Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. Keep the matching runtime archive alongside a packaged install.
+Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. For packaged installs, check that `/callstatus` shows **Call engine loaded** once WhatsApp connects and calling is enabled.

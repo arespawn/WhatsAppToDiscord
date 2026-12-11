@@ -1,19 +1,32 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { loadRelayTransport } from "./relayTransport.js";
 
 // Load the native relay, DAVE library and VoIP WASM only for opted-in users.
-export function loadVoiceRuntime() {
-	const runtime = createRequire(
+export function loadVoiceRuntime(
+	runtime = createRequire(
 		process.pkg
 			? path.join(path.dirname(process.execPath), "runtime", "package.json")
 			: import.meta.url,
-	);
-	runtime("node-datachannel");
+	),
+) {
+	const load = (name) => {
+		try {
+			return runtime(name);
+		} catch (cause) {
+			throw Object.assign(new Error(`Cannot load ${name}`, { cause }), {
+				runtimePackage: name,
+			});
+		}
+	};
+	const native = load("node-datachannel");
+	const voip = load("baileys-voip");
 	return {
-		voice: runtime("@discordjs/voice"),
-		voip: runtime("baileys-voip"),
-		Opus: runtime("opusscript"),
+		voice: load("@discordjs/voice"),
+		voip,
+		transport: loadRelayTransport(runtime, native),
+		Opus: load("opusscript"),
 	};
 }
 
@@ -51,9 +64,22 @@ export function bridgeAudio({ voice, voip, Opus }, connection, call, onError) {
 	const receiver = call.receiver.subscribe();
 	const waStream = new PassThrough({ highWaterMark: FRAME * 6 });
 	const dcStream = new PassThrough({ objectMode: true, highWaterMark: 6 });
-	const dcPlayer = voice.createAudioPlayer();
+	// These are live streams. Timer jitter must not permanently stop Discord
+	// playback after five missed packets, or queue old speech while reconnecting.
+	const dcPlayer = voice.createAudioPlayer({
+		behaviors: { maxMissedFrames: Infinity },
+	});
+	const frames = {
+		discordIn: 0,
+		whatsappIn: 0,
+		toWhatsapp: 0,
+		toDiscord: 0,
+		discordPadding: 0,
+		whatsappPadding: 0,
+		decodeErrors: 0,
+	};
 	const waPlayer = voip.createAudioPlayer({
-		behaviors: { noSubscriber: "stop" },
+		behaviors: { noSubscriber: "play" },
 	});
 	const dcSub = connection.subscribe(dcPlayer);
 	const waSub = call.subscribe(waPlayer);
@@ -63,7 +89,10 @@ export function bridgeAudio({ voice, voip, Opus }, connection, call, onError) {
 	};
 	for (const source of [dcPlayer, waPlayer, receiver, waStream, dcStream])
 		source.on("error", fail);
-	receiver.on("data", (chunk) => incoming.push(chunk));
+	receiver.on("data", (chunk) => {
+		frames.whatsappIn += chunk.length / FRAME;
+		incoming.push(chunk);
+	});
 	function remove(id) {
 		const item = listeners.get(id);
 		if (!item) return;
@@ -86,9 +115,12 @@ export function bridgeAudio({ voice, voip, Opus }, connection, call, onError) {
 			stream.on("data", (packet) => {
 				if (closed || listeners.get(id)?.stream !== stream) return;
 				try {
-					queue.push(decoder.decode(packet));
+					const pcm = decoder.decode(packet);
+					frames.discordIn += pcm.length / FRAME;
+					queue.push(pcm);
 				} catch {
-					fail();
+					// Drop a damaged Opus packet without hanging up both sides.
+					frames.decodeErrors++;
 				}
 			});
 		}
@@ -98,9 +130,17 @@ export function bridgeAudio({ voice, voip, Opus }, connection, call, onError) {
 			const fromDiscord = Array.from(listeners.values(), (item) =>
 				item.queue.read(),
 			).filter(Boolean);
-			if (!waStream.writableNeedDrain) waStream.write(mixFrame(fromDiscord));
-			const pcm = incoming.read() ?? Buffer.alloc(FRAME);
-			if (!dcStream.writableNeedDrain) dcStream.write(encoder.encode(pcm, 320));
+			if (!waStream.writableNeedDrain) {
+				waStream.write(mixFrame(fromDiscord));
+				if (fromDiscord.length) frames.toWhatsapp++;
+				else frames.whatsappPadding++;
+			}
+			const pcm = incoming.read();
+			if (!dcStream.writableNeedDrain) {
+				dcStream.write(encoder.encode(pcm ?? Buffer.alloc(FRAME), 320));
+				if (pcm) frames.toDiscord++;
+				else frames.discordPadding++;
+			}
 		} catch {
 			fail();
 		}
@@ -131,5 +171,13 @@ export function bridgeAudio({ voice, voip, Opus }, connection, call, onError) {
 		close();
 		throw error;
 	}
-	return { sync, close };
+	return {
+		sync,
+		close,
+		stats: () => ({
+			...frames,
+			discordPlayer: dcPlayer.state.status,
+			whatsappPlayer: waPlayer.state.status,
+		}),
+	};
 }

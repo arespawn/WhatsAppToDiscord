@@ -2261,6 +2261,32 @@ test("Discord messageUpdate emits discordEdit for bridged messages", async () =>
 		assert.equal(waEvents.length, 1);
 		assert.equal(waEvents[0].jid, "jid@s.whatsapp.net");
 		assert.equal(waEvents[0].message.id, "dc-edit");
+		const redirect = state.settings.redirectBots;
+		try {
+			const warnings = [];
+			for (const enabled of [true, false]) {
+				state.settings.redirectBots = enabled;
+				for (const id of ["call-card", "dc-edit"]) {
+					fakeClient.emit(
+						"messageUpdate",
+						{ pinned: false },
+						{
+							id,
+							author: { id: "bot-1", bot: true },
+							channelId: "chan-1",
+							editedTimestamp: Date.now(),
+							content: "Call ended",
+							channel: { send: async (text) => warnings.push(text) },
+						},
+					);
+				}
+				await delay(0);
+			}
+			assert.deepEqual(warnings, []);
+			assert.equal(waEvents.length, 1);
+		} finally {
+			state.settings.redirectBots = redirect;
+		}
 	} finally {
 		utils.discord.getGuild = originalDiscordUtils.getGuild;
 		utils.discord.getControlChannel = originalDiscordUtils.getControlChannel;

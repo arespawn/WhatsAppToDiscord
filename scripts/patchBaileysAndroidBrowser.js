@@ -277,27 +277,14 @@ const skipIncompleteLinkCodePairingAfter = `            case 'link_code_companio
                 const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(requiredPairingBuffers.link_code_pairing_wrapped_primary_ephemeral_pub);`;
 
 const replacements = [
-	// 7.2 owns QR rotation, pre-auth acks and newsletter handle tracking.
-	// Preserve WA2DC's server-generated thumbnail and video transcode requests.
+	// 7.2.1 now requests and preserves newsletter thumbnails itself.
+	// Keep the extra transcode hint for newsletter videos.
 	{
 		file: "lib/Utils/messages-media.js",
-		before: `token=\${fileEncSha256B64}\`;`,
-		after: `token=\${fileEncSha256B64}\${newsletter ? '&server_thumb_gen=1' + (mediaType === 'video' ? '&server_transcode=1' : '') : ''}\`;`,
-	},
-	{
-		file: "lib/Utils/messages-media.js",
-		before: "                        ts: result.ts,",
-		after: `                        ts: result.ts,
-                        thumbnailDirectPath: result.thumbnail_info?.thumbnail_direct_path,
-                        thumbnailSha256: result.thumbnail_info?.thumbnail_sha256,`,
-	},
-	{
-		file: "lib/Utils/messages.js",
-		before: "                url: mediaUrl,\n                directPath,",
-		after: `                url: mediaUrl,
-                thumbnailDirectPath: upload.thumbnailDirectPath,
-                thumbnailSha256: upload.thumbnailSha256 ? Buffer.from(upload.thumbnailSha256, 'base64') : undefined,
-                directPath,`,
+		before:
+			"NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : '';",
+		after:
+			"NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' + (mediaType === 'video' ? '&server_transcode=1' : '') : '';",
 	},
 	{
 		file: "lib/Utils/messages-media.js",
@@ -415,9 +402,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.2.0") {
+	if (packageJson.version !== "7.2.1") {
 		throw new Error(
-			`Baileys compatibility patch expects 7.2.0, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.2.1, found ${packageJson.version}`,
 		);
 	}
 

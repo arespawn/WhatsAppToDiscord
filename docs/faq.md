@@ -136,6 +136,31 @@ Yes, but it uses unofficial WhatsApp Web integration and could be affected by ac
 
 Yes, in the 2.7 beta. Enable [voice calls](configuration.md#voice-calls) to answer or place a WhatsApp call in Discord. You can answer video offers with audio. To see or send video, use WhatsApp. If the bot cannot move you, join the room from its private reply. Discord audio reception is experimental.
 
+### How do I refresh the packaged runtime?
+
+On a supported packaged installation, restart online. WA2DC checks the runtime beside the executable and automatically installs the matching signed version. If a repair fails, check the startup warning and `/callstatus`. Messaging can continue when only voice dependencies are missing.
+
+If an older build keeps an outdated runtime, stop WA2DC and rename `runtime/` to an unused backup name such as `runtime.before-repair/`. Keep `storage/` and `runtime.oldVersion/` intact. Restart online from the same working directory to trigger the download. If that fails, stop the bot and restore the backup or install the [matching runtime archive](setup.md#packaged-binary). With calls enabled, check for **Call engine loaded** in `/callstatus`. No new pairing is required for a runtime replacement.
+
+### Why did someone answer but hear nothing?
+
+An answered phone can still be waiting for the audio relay. When placing or answering a live call, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
+
+Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
+
+- **No path selected.** If `answerApplied` is true, `ice` stays at `checking` and `selected` is false, the bridge hasn't found a working network path. A timeout alone cannot identify the cause. Check that the host allows outbound UDP and replies. You normally do not need router port forwarding.
+- **Which path worked?** `remoteCandidates` counts the offered paths. When available, `selectedPath` shows `advertised` for the supplied port or `web` for the alternate port.
+- **Path selected, channel closed during setup.** If `selected` is true but `open` is false, the network checks progressed further. Keep the peer state and last step for troubleshooting. A null selection means the native library could not report it.
+- **Channel opened.** Check for `relayOpened` and then `bridgeStarted`. If audio started, compare `discordIn` with `toWhatsapp` and `whatsappIn` with `toDiscord` in `audioProgress` while each person speaks. These counts exclude padding added by WA2DC. Only the listeners can confirm that speech was audible.
+
+For support, share only the relevant call progress entries after checking them for sensitive information. Keep full logs, pairing codes and storage private.
+
+### Does an MLow frame warning mean my call failed?
+
+A warning about a 10 ms frame means the WhatsApp audio decoder skipped a frame it cannot play safely. If you both hear clear speech and the call stays connected, no action is needed. The decoder reports the first skip and then every hundredth, so the warning count is not a count of lost frames.
+
+If you hear dropouts, note which side heard them and when. Check the nearby `audioProgress` entries for changes in the input and output counts. A relay timeout happens earlier, before audio starts.
+
 ### How are packaged updates rolled back?
 
 `/update` first downloads the complete executable/runtime pair to a private staging directory. It verifies the signed release manifest, size, SHA-256 hash, and RSA signature of each asset before changing the installation. It then keeps the previous executable and matching runtime sidecar when possible. `/rollback` restores them manually; the watchdog also rolls back automatically after an unhealthy updated startup. Docker users should pin or pull an older image tag, and source users should check out an older revision.

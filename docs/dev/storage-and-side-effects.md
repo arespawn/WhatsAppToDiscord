@@ -47,7 +47,7 @@ Working-directory artifacts:
 - `.env`: optional source configuration; packaged binaries instead load it beside the executable
 - `storage/`: SQLite database and transient SQLite sidecars
 - `downloads/`: optional large-media destination and pruning target
-- `logs.txt`: structured Pino logs from worker and/or watchdog
+- `logs.txt`: structured Pino logs from worker and/or watchdog. Live call diagnostics use a process-local sequence, direction, timing, named states and counters. Never include contact IDs, relay addresses, raw candidates, session descriptions, credentials, packet contents or audio in these events.
 - `terminal.log`: watchdog tee of worker stdout/stderr; absent when no watchdog is used
 - `crash-report.txt`: legacy/interrupted fallback report atomically claimed into the pending spool at startup without being replaced by a newer fatal report
 - `crash-report.pending-*.txt`: private, uniquely written or atomically claimed crash reports; consecutive failures remain separate, successful delivery removes only its owned spool file, and failed delivery retains it for startup recovery
@@ -55,7 +55,8 @@ Working-directory artifacts:
 
 Packaged-install artifacts beside the executable:
 
-- `runtime/`: native/dynamic media sidecar
+- `runtime/` contains the media packages. The `wa2dc` field in its `package.json` records the release, platform, CPU architecture and exact package versions.
+- `runtime.repair-*/` temporarily holds the verified replacement and the previous runtime during automatic repair. Startup removes it after success or a successful restore. If restoration fails, the warning identifies the retained directory containing `previous/`. Repair leaves the update rollback pair alone.
 - `${executable}.oldVersion`: previous executable retained for rollback
 - `runtime.oldVersion/`: matching sidecar backup retained for rollback
 

@@ -270,6 +270,10 @@ test("Baileys logger supports Noise and bounds log payloads", async (t) => {
 		);
 		assert.deepEqual(frames, [[42]]);
 		assert.equal(logger.level, "info");
+		logger
+			.child({ module: "baileys-voip" })
+			.warn({ target: "whatsapp_rust::voip::facade" }, "private-call-id");
+		assert.equal(JSON.stringify(calls).includes("private-call-id"), false);
 		state.logger.level = "warn";
 		assert.equal(logger.child({ class: "ns" }).level, "warn");
 

@@ -281,13 +281,17 @@ export const callCommands = {
 						(calls.manager ? "loaded" : "inactive") +
 						" · " +
 						(calls.current?.phase ?? "idle"),
+					state.runtimeWarning,
+					calls.engineIssue,
 					`Routing ${state.settings.oneWay}`,
 					mailStatus(c),
 					missing || "Voice room permissions ready.",
 					permissions?.has(P.MoveMembers)
 						? "Automatic voice moves enabled."
 						: "Members will need to join manually.",
-				].join("\n"),
+				]
+					.filter(Boolean)
+					.join("\n"),
 			};
 		},
 	),

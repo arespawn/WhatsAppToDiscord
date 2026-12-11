@@ -6200,6 +6200,8 @@ client.on("messageUpdate", async (oldMessage, message) => {
 		}
 	}
 
+	// The bridge updates its own call cards in linked chats. They never have a WhatsApp edit target.
+	if (client.user?.id && message.author?.id === client.user.id) return;
 	if (message.editedTimestamp == null || isWebhookMessage) {
 		return;
 	}

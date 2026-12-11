@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.0-beta.4](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.3...v2.7.0-beta.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* request Discord permissions for all features and check existing installs ([#395](https://github.com/arespawn/WhatsAppToDiscord/issues/395)) ([882ae98](https://github.com/arespawn/WhatsAppToDiscord/commit/882ae980d154ac319f4201db9b15c0ded991deb9))
+* restore two-way audio for WhatsApp calls in Discord ([#397](https://github.com/arespawn/WhatsAppToDiscord/issues/397)) ([d807fb2](https://github.com/arespawn/WhatsAppToDiscord/commit/d807fb2dcf149033c262022e18f8a109789f7654))
+
 ## [2.7.0-beta.3](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.2...v2.7.0-beta.3) (2026-12-11)
 
 

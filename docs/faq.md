@@ -28,6 +28,8 @@ Packaged updates are validated for 120 seconds. Two nonzero exits in that window
 
 ### WhatsApp repeatedly disconnects
 
+If you see `error in decoding frame` with `passStringToWasm0` and `__wbg_level` after updating to v2.7.0-beta.2, update to v2.7.0-beta.3 or later. Keep your existing `storage/` folder. This logger error can cause repeated connection timeouts even with a valid session.
+
 If the log shows `Stream Errored (ack)` with `class="status"`, update to 2.6.1 or later. WA2DC acknowledges WhatsApp status updates and reuses the saved session if this disconnect recurs. If an older version already cleared your session, pair once using the new QR or `/pairwithcode`.
 
 Transient connection loss is retried with backoff. If the session never recovers, restart once and pair again only after ordinary network, DNS, clock, and firewall problems have been ruled out.

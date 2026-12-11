@@ -168,7 +168,13 @@ const logWhatsAppStartupMemoryProbe = (milestone, extra = {}) => {
 };
 const createBaileysLogger = (baseLogger) => {
 	const levels = ["trace", "debug", "info", "warn", "error", "fatal"];
-	const logger = {};
+	const logger = {
+		// baileys-core reads this string from WASM while decoding the first frame.
+		get level() {
+			const level = baseLogger?.level;
+			return typeof level === "string" && level ? level : "info";
+		},
+	};
 	for (const level of levels) {
 		logger[level] = (...args) => {
 			const target =

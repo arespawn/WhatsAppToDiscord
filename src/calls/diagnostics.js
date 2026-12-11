@@ -52,6 +52,7 @@ export function logCall(s, event) {
 			elapsedMs: Date.now() - s.received,
 			audioStarted: Boolean(s.audio),
 			relay: s.relay,
+			relayAttempt: s.relayAttempt,
 			media,
 			frames: s.audio?.stats?.(),
 		},
@@ -67,10 +68,20 @@ export function observeCall(s, call) {
 	};
 	update(call.state?.status);
 	call.on("stateChange", (_, next) => update(next?.status));
-	call.on("debug", ({ type }) => {
+	call.on("debug", ({ type, reason }) => {
 		if (s.phase === "done" || !events.has(type)) return;
 		if (type === "mediaConnected") s.failure = undefined;
-		if (Object.hasOwn(failures, type)) s.failure = failures[type];
+		if (type === "mediaSetupFailed") {
+			if (
+				/timed out opening the relay channel|relay transport did not connect within/i.test(
+					reason,
+				)
+			)
+				s.failure = "WhatsApp relay connection timed out";
+			else if (/server did not ack the offer in time/i.test(reason))
+				s.failure = "WhatsApp offer acknowledgement timed out";
+			else s.failure ??= failures[type];
+		} else if (Object.hasOwn(failures, type)) s.failure = failures[type];
 		if (type !== "audioSilent" && type !== "audioStalled") s.relay = type;
 		// A stalled engine can repeat the same warning every tick.
 		if (s.lastEvent === type) return;

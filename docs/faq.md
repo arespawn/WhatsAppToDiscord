@@ -144,7 +144,7 @@ If an older build keeps an outdated runtime, stop WA2DC and rename `runtime/` to
 
 ### Why did someone answer but hear nothing?
 
-An answered phone can still be waiting for the audio relay. Check the last call card and the **WhatsApp call progress** log entries. A relay timeout means the audio link failed to open in time. Check outbound UDP access from the bot host. If the bridge started, compare the Discord and WhatsApp input counts while each person speaks. The counters exclude silence inserted by WA2DC. They cannot confirm what someone actually heard.
+An answered phone can still be waiting for the audio relay. Check the last call card and the **WhatsApp call progress** log entries. During setup, WA2DC can retry the relay once without ringing the phone again. If both attempts time out, WA2DC requests a hangup. If the phone is still connected, end the call there. When the log shows `relayRetry` followed by `relayOpenFailed`, check outbound UDP access from the bot host or try a different network. A `relayOpened` entry confirms that the channel opened. Wait for `bridgeStarted` before testing speech. If the bridge started, compare the Discord and WhatsApp input counts while each person speaks. The counters exclude silence inserted by WA2DC. They cannot confirm what someone actually heard.
 
 ### How are packaged updates rolled back?
 

@@ -6,6 +6,7 @@ import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
 import { card, confirmDecline } from "./controls.js";
 import { callEnded, logCall, observeCall } from "./diagnostics.js";
+import { createRelayDialer } from "./relay.js";
 import { sendMissedReply } from "./replies.js";
 import {
 	canControl,
@@ -70,25 +71,8 @@ export class CallBridge {
 		try {
 			this.media = this.runtime();
 			const { voip } = this.media;
-			// Give slow relay handshakes more time within the existing call deadline.
-			const dial = voip.createNodeDatachannelDialer?.({ timeoutMs: 20000 });
 			const manager = voip.createCallManager(socket, {
-				dialRelay:
-					dial &&
-					(async (endpoint, events) => {
-						const session = this.current;
-						try {
-							return await dial(endpoint, events);
-						} catch (error) {
-							if (session && this.current === session) {
-								session.failure = /timed out/i.test(error?.message)
-									? "WhatsApp relay connection timed out"
-									: "WhatsApp relay connection failed";
-								logCall(session, "relayOpenFailed");
-							}
-							throw error;
-						}
-					}),
+				dialRelay: createRelayDialer(voip, this, socket),
 			});
 			this.engineIssue = null;
 			this.manager = manager;

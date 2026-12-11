@@ -596,3 +596,137 @@ test("live players relay speech in both directions and recover after an idle or 
 	assert.ok(audio.stats().decodeErrors > 0);
 	assert.equal(failed, false);
 });
+async function pendingOutgoing(t, dial) {
+	const context = setup(t);
+	const { bridge, call, room, interaction, manager } = context;
+	const logs = [];
+	const previous = state.logger;
+	t.after(() => {
+		state.logger = previous;
+	});
+	state.logger = { info: (entry) => logs.push(entry) };
+	const { voip } = bridge.media;
+	await bridge.detach();
+	let open;
+	voip.createNodeDatachannelDialer =
+		({ timeoutMs }) =>
+		(endpoint, events) =>
+			dial(timeoutMs, endpoint, events);
+	voip.createCallManager = (_, options) => {
+		open = options.dialRelay;
+		return manager;
+	};
+	voip.entersState = loadVoiceRuntime().voip.entersState;
+	call.state = { status: "connecting" };
+	bridge.attach({});
+	room.members.set("1", member("1"));
+	await bridge.dial(interaction("1"));
+	await flush();
+	return { ...context, open, logs };
+}
+
+test("retry uses a fresh channel for the same offer and isolates failed channel events", async (t) => {
+	const attempts = [];
+	const channel = {};
+	const endpoint = { icePwd: "private-value" };
+	const { open, call, manager, bridge, logs } = await pendingOutgoing(
+		t,
+		async (timeout, peer, events) => {
+			attempts.push({ timeout, peer, events });
+			if (attempts.length === 1) {
+				events.onClose("private-value");
+				throw new Error("Timed out opening the relay channel");
+			}
+			return channel;
+		},
+	);
+	const onClose = t.mock.fn();
+	const onPacket = t.mock.fn();
+	assert.equal(await open(endpoint, { onClose, onPacket }), channel);
+	assert.deepEqual(
+		attempts.map((a) => a.timeout),
+		[10000, 8000],
+	);
+	assert.ok(attempts.every((a) => a.peer === endpoint));
+	assert.equal(manager.place.mock.callCount(), 1);
+	assert.equal(call.hangup.mock.callCount(), 0);
+	attempts[0].events.onPacket("late");
+	attempts[1].events.onPacket("current");
+	assert.equal(onClose.mock.callCount(), 0);
+	assert.deepEqual(
+		onPacket.mock.calls.map((c) => c.arguments),
+		[["current"]],
+	);
+	call.emit("active");
+	await flush();
+	assert.equal(bridge.current.phase, "active");
+	attempts[1].events.onClose();
+	assert.equal(onClose.mock.callCount(), 1);
+	assert.ok(
+		logs.some((l) => l.event === "relayOpened" && l.relayAttempt === 2),
+	);
+	assert.doesNotMatch(JSON.stringify(logs), /private-value/);
+});
+
+test("exhausted relay attempts request hangup before the engine discards the outgoing handle", async (t) => {
+	const { open, call, bridge, manager, removeRoom, events, audio, logs } =
+		await pendingOutgoing(t, async (_, __, callbacks) => {
+			callbacks.onClose();
+			throw new Error("Timed out opening the relay channel private-value");
+		});
+	const order = [];
+	call.hangup.mock.mockImplementation(async () => {
+		await flush();
+		order.push("hangup");
+		call.emit("ended", {}, { endReason: { by: "local" } });
+	});
+	await assert.rejects(
+		open({}, { onClose: assert.fail }).catch((error) => {
+			order.push("rejected");
+			throw error;
+		}),
+		/Timed out/,
+	);
+	assert.deepEqual(order, ["hangup", "rejected"]);
+	assert.equal(manager.place.mock.callCount(), 1);
+	assert.equal(call.hangup.mock.callCount(), 1);
+	assert.equal(bridge.current, null);
+	assert.equal(removeRoom.mock.callCount(), 1);
+	assert.equal(audio.sync.mock.callCount(), 0);
+	assert.match(events.at(-1).content, /relay connection timed out/);
+	assert.doesNotMatch(JSON.stringify(logs), /private-value/);
+});
+
+test("a stale relay failure cannot retry or hang up a subsequent call", async (t) => {
+	let reject;
+	const dial = t.mock.fn(
+		() =>
+			new Promise((_, fail) => {
+				reject = fail;
+			}),
+	);
+	const { open, bridge, call } = await pendingOutgoing(t, dial);
+	const result = open({}, {});
+	await bridge.finish(bridge.current, "Cancelled");
+	const replacement = { phase: "connecting", call };
+	bridge.current = replacement;
+	reject(new Error("Timed out opening the relay channel"));
+	await assert.rejects(result, /Timed out/);
+	assert.equal(dial.mock.callCount(), 1);
+	assert.equal(bridge.current, replacement);
+	assert.equal(call.hangup.mock.callCount(), 1);
+	bridge.current = null;
+});
+
+test("the engine's own setup deadline is classified without exposing raw reasons", async (t) => {
+	const { call, logs, events } = await pendingOutgoing(t, assert.fail);
+	call.emit("debug", {
+		type: "mediaSetupFailed",
+		reason:
+			"relay connect failed: the relay transport did not connect within 20s private-value",
+	});
+	call.emit("ended", {}, { endReason: { by: "media" } });
+	await flush();
+	assert.match(events.at(-1).content, /relay connection timed out/);
+	assert.doesNotMatch(JSON.stringify(logs), /private-value/);
+});

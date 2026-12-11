@@ -99,6 +99,10 @@ Source installations use source updates; packaged `/update` and `/rollback` are 
 4. WA2DC creates a `whatsapp` category and `#control-room` channel.
 5. Restrict access to the control channel and any bridged channels with Discord channel and role permissions. WA2DC deliberately relies on Discord permissions rather than maintaining a separate command-authorization system.
 
+The invite requests access for all bridge features, including optional calls. It includes Manage Roles for private voice rooms, Move Members for automatic moves, and group mentions for real WhatsApp group mentions and configured role notifications. It does not request Administrator. Calling and voicemail stay off until you enable them.
+
+On startup WA2DC checks the bot role and access to the control channel, linked text channels, and forum hosts. For existing installs, check the control channel or `logs.txt` for missing permissions. An admin can grant them to the bot role or open the suggested invite for the same server. Review channel and category overrides separately. Run `/permissions` in the control channel to verify access.
+
 If slash commands do not appear, use the newly generated authorization URL to re-invite the bot with both required scopes.
 
 ## 4. Pair WhatsApp
@@ -199,4 +203,4 @@ Continue with [Configuration](configuration.md) and the [Slash Command Reference
 
 ## Optional calling beta
 
-Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) for the extra bot permissions and operator list. Keep the matching runtime archive alongside a packaged install.
+Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. Keep the matching runtime archive alongside a packaged install.

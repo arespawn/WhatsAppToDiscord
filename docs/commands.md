@@ -486,6 +486,12 @@ Discord typing indicators are automatic when Discord-to-WhatsApp bridging is ena
 
 ## Maintenance
 
+### `/permissions`
+
+Administrators can check the bot’s server permissions and channel overrides in the control channel. The report lists missing permissions, links to the server invite when needed, and shows up to four affected channels at a time. Fix those and run the command again.
+
+Usage: `/permissions`
+
 ### `/ping`
 
 Show the current Discord bot latency.

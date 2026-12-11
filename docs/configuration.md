@@ -91,9 +91,9 @@ Stable checks use GitHub's latest stable-release endpoint and never select a pre
 
 In the 2.7 beta, a server administrator can run these commands in the control channel.
 
-1. Give the bot View Channel, Read Message History, Send Messages, Send Messages in Threads, Manage Channels, Manage Roles, Connect, Speak and Use Voice Activity. Move Members lets it move someone who is already in voice on this server. Allow outbound UDP for Discord and WhatsApp.
+1. Run `/permissions` to check the bot’s access. The invite requests View Channel, Read Message History, Send Messages, Send Messages in Threads, Manage Channels, Manage Roles, Connect, Speak and Use Voice Activity. Move Members lets it move someone who is already in voice on this server. Allow outbound UDP for Discord and WhatsApp.
 2. Run `/calloperator action:add role:@Team` or choose `/callaccess mode:everyone`. Operators start, answer and decline calls. Both modes require access to the conversation. Initially the operator list is empty.
-3. Run `/calls enabled:true` and check `/callstatus`. Use `/calls enabled:false` to stop live calls.
+3. Run `/calls enabled:true` and check `/callstatus`. If voice room permissions are missing, grant them and repeat the enable command. Use `/calls enabled:false` to stop live calls.
 
 Only bidirectional, whitelisted direct chats are eligible. One call can run at a time. Use **Answer** or `/call` in the linked chat. If you are outside voice, click the private room link and join before the offer expires. **Decline** asks for confirmation because it stops ringing on all WhatsApp devices. Video offers can be answered with audio only.
 

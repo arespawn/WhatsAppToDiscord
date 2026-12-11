@@ -9,6 +9,7 @@ import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
 } from "../src/clientFactories.js";
+import { buildInviteLink } from "../src/discordPermissions.js";
 import state from "../src/state.js";
 import storage from "../src/storage.js";
 
@@ -124,7 +125,15 @@ test("parseSettings recovers via firstRun on corrupted JSON (mocked Discord boot
 	const originalEnvToken = process.env.WA2DC_TOKEN;
 
 	process.env.WA2DC_TOKEN = "TOK";
-	state.logger = { info() {}, warn() {}, error() {}, debug() {} };
+	const messages = [];
+	state.logger = {
+		info(message) {
+			messages.push(message);
+		},
+		warn() {},
+		error() {},
+		debug() {},
+	};
 
 	let capturedToken = null;
 	let clientDestroyed = false;
@@ -171,6 +180,11 @@ test("parseSettings recovers via firstRun on corrupted JSON (mocked Discord boot
 			const settings = await storage.parseSettings();
 
 			assert.equal(capturedToken, "TOK");
+			assert.ok(
+				messages.some((line) =>
+					String(line).endsWith(buildInviteLink("bot-1")),
+				),
+			);
 			assert.ok(clientDestroyed);
 			assert.deepEqual(
 				createdChannels.map((entry) => entry.name),

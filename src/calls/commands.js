@@ -2,11 +2,14 @@ import {
 	PermissionFlagsBits as P,
 	ApplicationCommandOptionType as Type,
 } from "discord.js";
+import {
+	missingServerPermissions,
+	voicePermissions,
+} from "../discordPermissions.js";
 import state from "../state.js";
 import storage from "../storage.js";
 import { calls } from "./bridge.js";
 import { changeGreeting, greeting } from "./greetings.js";
-import { requiredPermissions } from "./room.js";
 import { defaultMissedText, normalizeCalls } from "./settings.js";
 
 const option = (type, name, description, required = false, extra = {}) => ({
@@ -182,8 +185,16 @@ export const callCommands = {
 			);
 		},
 	},
-	calls: admin("Allow live Discord voice calls.", [toggle], (c, o) => {
-		c.enabled = o.getBoolean("enabled");
+	calls: admin("Allow live Discord voice calls.", [toggle], (c, o, i) => {
+		const enabled = o.getBoolean("enabled");
+		if (enabled) {
+			const missing = missingServerPermissions(i.guild, voicePermissions);
+			if (missing)
+				return {
+					content: `${missing}\nRun /calls enabled:true again after granting access.`,
+				};
+		}
+		c.enabled = enabled;
 		return c.enabled
 			? "Voice calls enabled. Check /callstatus for permissions and access."
 			: "Voice calls disabled.";
@@ -251,13 +262,8 @@ export const callCommands = {
 		"Check voice support and call settings.",
 		[],
 		(c, _o, i) => {
-			const permissions = i.guild.members.me.permissions;
-			const missing = Object.entries(P)
-				.filter(
-					([, flag]) =>
-						requiredPermissions.includes(flag) && !permissions.has(flag),
-				)
-				.map(([key]) => key);
+			const permissions = i.guild.members.me?.permissions;
+			const missing = missingServerPermissions(i.guild, voicePermissions);
 			return {
 				content: [
 					"Voice calls " +
@@ -277,10 +283,8 @@ export const callCommands = {
 						(calls.current?.phase ?? "idle"),
 					`Routing ${state.settings.oneWay}`,
 					mailStatus(c),
-					missing.length
-						? `Missing guild permissions — ${missing.join(", ")}`
-						: "Voice room permissions ready.",
-					permissions.has(P.MoveMembers)
+					missing || "Voice room permissions ready.",
+					permissions?.has(P.MoveMembers)
 						? "Automatic voice moves enabled."
 						: "Members will need to join manually.",
 				].join("\n"),

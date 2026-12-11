@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import path from "node:path";
 import test from "node:test";
 import { loadVoiceRuntime } from "../src/calls/audio.js";
 import { checkRelayOffer, dialTransport } from "../src/calls/relayTransport.js";
@@ -11,6 +12,41 @@ const endpoint = {
 	iceUfrag: "private-name",
 	icePwd: "private-password",
 };
+
+test("use both relay ports on the same host without changing the pinned security or channel settings", () => {
+	const runtime = createRequire(import.meta.url);
+	const { buildRelayAnswerSdp } = runtime(
+		path.join(path.dirname(runtime.resolve("baileys-voip")), "relay", "sdp.js"),
+	);
+	const offer =
+		"v=0\na=setup:actpass\na=ice-ufrag:local\na=ice-pwd:local\na=fingerprint:sha-256 local\na=mid:data\na=sctp-port:5000\na=candidate:local\n";
+	for (const ip of ["192.0.2.3", "2001:db8::1"]) {
+		for (const port of [3478, 9999, 3480]) {
+			const target = { ...endpoint, ip, port };
+			const base = buildRelayAnswerSdp(offer, target);
+			const answer = transport.answer(offer, target);
+			const candidates = answer
+				.split("\r\n")
+				.filter((line) => line.startsWith("a=candidate:"));
+			assert.equal(candidates.length, port === 3480 ? 1 : 2);
+			assert.ok(candidates[0].includes(` ${ip} ${port} typ host`));
+			if (port === 3480) {
+				assert.equal(answer, base);
+				continue;
+			}
+			const [first, second] = candidates.map((line) => line.split(" "));
+			assert.notEqual(first[0], second[0]);
+			assert.ok(Number(first[3]) > Number(second[3]));
+			assert.deepEqual(second.slice(1, 3), ["1", "udp"]);
+			assert.deepEqual(second.slice(4, 8), [ip, "3480", "typ", "host"]);
+			assert.ok(answer.endsWith(`${candidates[1]}\r\na=end-of-candidates\r\n`));
+			assert.equal(answer.replace(`${candidates[1]}\r\n`, ""), base);
+		}
+	}
+	assert.throws(() =>
+		transport.answer(offer, { ...endpoint, ip: "bad\r\na=candidate:injected" }),
+	);
+});
 
 function harness(t) {
 	const events = {};
@@ -132,6 +168,8 @@ test("relay follows the pinned answer and channel contract without logging the o
 	const summary = trace.at(-1);
 	assert.equal(summary.event, "relaySummary");
 	assert.equal(summary.selected, true);
+	assert.equal(summary.remoteCandidates, 2);
+	assert.equal(summary.selectedPath, "advertised");
 	assert.deepEqual(
 		[
 			summary.ipv4,
@@ -148,6 +186,23 @@ test("relay follows the pinned answer and channel contract without logging the o
 		JSON.stringify(trace),
 		/private|192\.0|2001:|5555|9999|F9:CA/,
 	);
+});
+
+test("record the winning web candidate without exposing relay data", async (t) => {
+	const { dial, events, peer, trace } = harness(t);
+	const pending = dial();
+	events.offer("v=0\r\n");
+	peer.getSelectedCandidatePair = () => ({
+		local: endpoint,
+		remote: { ...endpoint, port: 3480 },
+	});
+	events.ice("connected");
+	events.open();
+	const live = await pending;
+	live.close();
+	assert.equal(trace.at(-1).remoteCandidates, 2);
+	assert.equal(trace.at(-1).selectedPath, "web");
+	assert.doesNotMatch(JSON.stringify(trace), /private|192\.0|3480|9999/);
 });
 
 test("cancel, timeout, failure and a slow open settle once and discard late callbacks", async (t) => {

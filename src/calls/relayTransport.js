@@ -1,8 +1,23 @@
 import { isIP } from "node:net";
 import path from "node:path";
 
+// Some relays advertise one port but answer only on the WhatsApp Web port.
+// Backport WhiskeySockets/Baileys#3079 until the pinned dialer offers both.
+// Keep the original credentials, fingerprint and preferred candidate intact.
+const webRelayPort = 3480;
+
+function includeWebRelay(answer, { ip, port }) {
+	if (port === webRelayPort || answer.match(/^a=candidate:/gm)?.length !== 1)
+		return answer;
+	const alternate = `a=candidate:3 1 udp 2122262782 ${ip} ${webRelayPort} typ host generation 0 network-cost 5`;
+	return answer.replace(
+		"a=end-of-candidates\r\n",
+		`${alternate}\r\na=end-of-candidates\r\n`,
+	);
+}
+
 // baileys-voip 0.1.1 exposes dialRelay, but its Node dialer hides every
-// setup transition until channel.onOpen. Reuse its exact answer, channel
+// setup transition until channel.onOpen. Reuse its answer builder, channel
 // settings and lifecycle from the same pinned runtime as the call manager.
 // See WhiskeySockets/Baileys packages/voip/src/relay/node.ts (MIT).
 export function loadRelayTransport(runtime, native) {
@@ -13,7 +28,8 @@ export function loadRelayTransport(runtime, native) {
 	);
 	return {
 		createPeer: (name, options) => new native.PeerConnection(name, options),
-		answer: buildRelayAnswerSdp,
+		answer: (offer, endpoint) =>
+			includeWebRelay(buildRelayAnswerSdp(offer, endpoint), endpoint),
 		openRelay,
 		label: RELAY_CHANNEL_LABEL,
 		options: { ...RELAY_CHANNEL_OPTIONS, unordered: true },
@@ -67,8 +83,13 @@ export function dialTransport(
 	const selected = () => {
 		try {
 			const pair = peer.getSelectedCandidatePair();
-			if (pair?.local && pair.remote) trace.selected = true;
-			else trace.selected ??= false;
+			if (pair?.local && pair.remote) {
+				trace.selected = true;
+				if (pair.remote.port === endpoint.port)
+					trace.selectedPath = "advertised";
+				else if (pair.remote.port === webRelayPort) trace.selectedPath = "web";
+				else trace.selectedPath = "unknown";
+			} else trace.selected ??= false;
 		} catch {
 			// Some native builds cannot answer until ICE has connected.
 		}
@@ -160,10 +181,9 @@ export function dialTransport(
 				if (connection.closed) return;
 				emit("relayLocalOffer");
 				try {
-					peer.setRemoteDescription(
-						transport.answer(offer, endpoint),
-						"answer",
-					);
+					const answer = transport.answer(offer, endpoint);
+					trace.remoteCandidates = answer.match(/^a=candidate:/gm)?.length ?? 0;
+					peer.setRemoteDescription(answer, "answer");
 					trace.answerApplied = true;
 					emit("relayAnswerApplied");
 				} catch {

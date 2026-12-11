@@ -103,6 +103,8 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 Run `node --test tests/callRelay.test.js tests/calls.test.js` for the native loopback, cancellation, retry, voice and room checks. The loopback test substitutes a local peer for the remote answer. Run `npm run build:bin:smoke` with the matching runtime beside the executable. Verify the packaged voice engine and offline relay offer checks both pass. These checks do not contact WhatsApp.
 
+For a relay change, check a loopback peer that advertises 3478 and responds only on 3480. Verify `remoteCandidates: 2`, `selectedPath: web` and encrypted data in both directions. Repeat with only 3478 responding, then with 3480 advertised and listening. Those cases should select `advertised`. The last case must have only one candidate. Do not send synthetic traffic to real WhatsApp relays.
+
 For beta.4, test the local macOS package before publishing. Use the existing linked session and a willing test partner.
 
 1. Place an outgoing direct call from Discord. Answer an incoming direct call in Discord separately.

@@ -103,6 +103,8 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 The repository currently pins Baileys `7.2.0` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
+The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
+
 The regression tests cover upstream behavior and the remaining postinstall patches. Baileys now handles QR refresh, pre-auth acks, newsletter routes and per-payload upload handles. The patch preserves server thumbnails and transcode hints. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
 
 Compatibility coverage includes the following.

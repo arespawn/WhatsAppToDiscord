@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { proto } from "baileys";
+import {
+	Curve,
+	DEFAULT_CONNECTION_CONFIG,
+	makeNoiseHandler,
+	NOISE_WA_HEADER,
+	proto,
+} from "baileys";
 
 import {
 	resetClientFactoryOverrides,
@@ -213,7 +219,7 @@ test("WhatsApp client config avoids full/recent history sync buffering", async (
 	}
 });
 
-test("Baileys logger bounds bundled traces and binary payloads", async () => {
+test("Baileys logger supports Noise and bounds log payloads", async (t) => {
 	const originalLogger = state.logger;
 	const originalShutdownRequested = state.shutdownRequested;
 	const originalContacts = snapshotObject(state.contacts);
@@ -244,6 +250,28 @@ test("Baileys logger bounds bundled traces and binary payloads", async () => {
 
 		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
 		await connectToWhatsApp(1);
+
+		// Baileys registers the logger with WASM when it creates the Signal repository.
+		const { logger } = createdConfig;
+		const repository = DEFAULT_CONNECTION_CONFIG.makeSignalRepository(
+			{ keys: {} },
+			logger,
+		);
+		t.after(() => repository.close());
+		const noise = makeNoiseHandler({
+			keyPair: Curve.generateKeyPair(),
+			NOISE_HEADER: NOISE_WA_HEADER,
+			logger,
+		});
+		const frames = [];
+		// A three-byte length followed by a one-byte handshake payload.
+		await noise.decodeFrame(Buffer.from([0, 0, 1, 42]), (frame) =>
+			frames.push([...frame]),
+		);
+		assert.deepEqual(frames, [[42]]);
+		assert.equal(logger.level, "info");
+		state.logger.level = "warn";
+		assert.equal(logger.child({ class: "ns" }).level, "warn");
 
 		const err = new Error("restart required");
 		err.stack = `Error: restart required\n    at data:text/javascript;base64,${"x".repeat(100_000)}`;

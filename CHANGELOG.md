@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0-beta.3](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.2...v2.7.0-beta.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* stop WhatsApp reconnecting when the first frame arrives ([#393](https://github.com/arespawn/WhatsAppToDiscord/issues/393)) ([5bae6dd](https://github.com/arespawn/WhatsAppToDiscord/commit/5bae6dd5338e138f8d35de270d0f419eb9c8a0de))
+
 ## [2.7.0-beta.2](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.1...v2.7.0-beta.2) (2026-12-10)
 
 

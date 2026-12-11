@@ -730,3 +730,116 @@ test("the engine's own setup deadline is classified without exposing raw reasons
 	assert.match(events.at(-1).content, /relay connection timed out/);
 	assert.doesNotMatch(JSON.stringify(logs), /private-value/);
 });
+
+test("late successful relay is closed when the socket or session has changed", async (t) => {
+	const pending = Promise.withResolvers();
+	const { open, bridge, call } = await pendingOutgoing(
+		t,
+		() => pending.promise,
+	);
+	const first = open({}, { onClose: assert.fail, onPacket: assert.fail });
+	await bridge.finish(bridge.current, "Cancelled");
+	const close = t.mock.fn();
+	bridge.attach({});
+	pending.resolve({ close });
+	await assert.rejects(first, /closed|expired/);
+	assert.equal(close.mock.callCount(), 1);
+	assert.equal(call.hangup.mock.callCount(), 1);
+	await assert.rejects(open({}, {}), /expired/);
+});
+
+test("Discord cleanup cannot hold relay failure open past WhatsApp hangup", async (t) => {
+	const blocked = Promise.withResolvers();
+	const { open, removeRoom, call, bridge } = await pendingOutgoing(
+		t,
+		async () => {
+			throw new Error("Relay peer connection failed");
+		},
+	);
+	removeRoom.mock.mockImplementation(() => blocked.promise);
+	try {
+		const result = assert.rejects(open({}, {}), /failed/).then(() => true);
+		assert.equal(await Promise.race([result, flush(false)]), true);
+		assert.equal(bridge.current, null);
+		assert.equal(call.hangup.mock.callCount(), 1);
+	} finally {
+		blocked.resolve();
+	}
+});
+
+for (const incoming of [true, false]) {
+	test(`stalled ${incoming ? "accept" : "place"} releases the room and hangs up a late call once`, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const {
+			bridge,
+			offer,
+			manager,
+			room,
+			interaction,
+			action,
+			call,
+			removeRoom,
+			audio,
+			events,
+		} = setup(t);
+		const handle = Promise.withResolvers();
+		const operation = incoming ? offer.accept : manager.place;
+		operation.mock.mockImplementation(() => handle.promise);
+		room.members.set("1", member("1"));
+		if (incoming) {
+			await bridge.incoming(offer, manager);
+			await action("1", "answer");
+		} else await bridge.dial(interaction("1"));
+		await flush();
+		assert.equal(operation.mock.callCount(), 1);
+		assert.equal(bridge.current.phase, "connecting");
+		t.mock.timers.tick(incoming ? 30000 : 45000);
+		await flush();
+		assert.equal(bridge.current, null);
+		assert.match(events.at(-1).content, /setup timed out/);
+		assert.equal(removeRoom.mock.callCount(), 1);
+		assert.equal(call.hangup.mock.callCount(), 0);
+		const next = Object.assign(new EventEmitter(), {
+			hangup: t.mock.fn(async () => {}),
+		});
+		manager.place.mock.mockImplementation(async () => next);
+		await bridge.dial(interaction("1"));
+		await flush();
+		assert.equal(bridge.current.call, next);
+		handle.resolve(call);
+		await flush();
+		assert.equal(call.hangup.mock.callCount(), 1);
+		assert.equal(next.hangup.mock.callCount(), 0);
+		assert.equal(audio.sync.mock.callCount(), 1);
+		assert.equal(bridge.current.phase, "active");
+	});
+}
+
+test("a relay failure during accept keeps its cause and never reaccepts a consumed offer", async (t) => {
+	const { bridge, offer, manager, room, action, events, removeRoom } = setup(t);
+	const { voip } = bridge.media;
+	await bridge.detach();
+	let open;
+	const fail = t.mock.fn(async () => {
+		throw new Error("Timed out opening the relay channel private-value");
+	});
+	voip.createNodeDatachannelDialer = () => fail;
+	voip.createCallManager = (_, options) => {
+		open = options.dialRelay;
+		return manager;
+	};
+	bridge.attach({});
+	offer.accept.mock.mockImplementation(() =>
+		open({}, { onClose: assert.fail }),
+	);
+	room.members.set("1", member("1"));
+	await bridge.incoming(offer, manager);
+	await action("1", "answer");
+	await flush();
+	assert.equal(offer.accept.mock.callCount(), 1);
+	assert.equal(fail.mock.callCount(), 2);
+	assert.equal(removeRoom.mock.callCount(), 1);
+	assert.equal(bridge.current, null);
+	assert.match(events.at(-1).content, /relay connection timed out/);
+	assert.doesNotMatch(events.at(-1).content, /private-value/);
+});

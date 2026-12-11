@@ -6,7 +6,9 @@ import fs from "node:fs/promises";
 import pino from "pino";
 import pretty from "pino-pretty";
 import packageInfo from "../package.json" with { type: "json" };
+import { loadVoiceRuntime } from "./calls/audio.js";
 import { calls } from "./calls/bridge.js";
+import { checkRelayOffer } from "./calls/relayTransport.js";
 import { closeDiscordRestAgent } from "./clientFactories.js";
 import {
 	readTextFileTail,
@@ -229,6 +231,10 @@ suppressSecretBearingDependencyConsoleLogs();
 		const ready = await utils.updater.ensureRuntimeSidecar(version);
 		if (isSmokeTest && !ready) throw new Error(state.runtimeWarning);
 		if (ready) state.logger.info("Packaged runtime and voice engine verified.");
+		if (isSmokeTest) {
+			await checkRelayOffer(loadVoiceRuntime().transport);
+			state.logger.info("Packaged relay offer verified offline.");
+		}
 	}
 
 	try {

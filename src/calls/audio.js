@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { loadRelayTransport } from "./relayTransport.js";
 
 // Load the native relay, DAVE library and VoIP WASM only for opted-in users.
 export function loadVoiceRuntime(
@@ -19,10 +20,12 @@ export function loadVoiceRuntime(
 			});
 		}
 	};
-	load("node-datachannel");
+	const native = load("node-datachannel");
+	const voip = load("baileys-voip");
 	return {
 		voice: load("@discordjs/voice"),
-		voip: load("baileys-voip"),
+		voip,
+		transport: loadRelayTransport(runtime, native),
 		Opus: load("opusscript"),
 	};
 }

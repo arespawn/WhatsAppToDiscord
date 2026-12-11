@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { loadVoiceRuntime } from "../src/calls/audio.js";
+import { checkRelayOffer, dialTransport } from "../src/calls/relayTransport.js";
+
+const { transport } = loadVoiceRuntime();
+const endpoint = {
+	ip: "192.0.2.3",
+	port: 9999,
+	iceUfrag: "private-name",
+	icePwd: "private-password",
+};
+
+function harness(t) {
+	const events = {};
+	const channel = {
+		onClosed: (fn) => {
+			events.close = fn;
+		},
+		onOpen: (fn) => {
+			events.open = fn;
+		},
+		onError: (fn) => {
+			events.error = fn;
+		},
+		onMessage: (fn) => {
+			events.message = fn;
+		},
+		isOpen: () => true,
+		bufferedAmount: () => 0,
+		sendMessageBinary: t.mock.fn(() => true),
+	};
+	const peer = {
+		onStateChange: (fn) => {
+			events.peer = fn;
+		},
+		onIceStateChange: (fn) => {
+			events.ice = fn;
+		},
+		onGatheringStateChange: (fn) => {
+			events.gathering = fn;
+		},
+		onLocalCandidate: (fn) => {
+			events.candidate = fn;
+		},
+		onLocalDescription: (fn) => {
+			events.offer = fn;
+		},
+		setLocalDescription: t.mock.fn(),
+		setRemoteDescription: t.mock.fn(),
+		getSelectedCandidatePair: () => null,
+		createDataChannel: t.mock.fn(() => channel),
+		close: t.mock.fn(),
+	};
+	const trace = [];
+	const ctrl = new AbortController();
+	const callbacks = { onClose: t.mock.fn(), onPacket: t.mock.fn() };
+	const dial = (timeoutMs = 10000) =>
+		dialTransport(
+			{
+				...transport,
+				createPeer(_, options) {
+					assert.deepEqual(options, {
+						iceServers: [],
+						disableAutoNegotiation: true,
+					});
+					return peer;
+				},
+			},
+			endpoint,
+			callbacks,
+			{
+				timeoutMs,
+				signal: ctrl.signal,
+				report: (event, data) => trace.push({ event, ...data }),
+			},
+		);
+	return { peer, channel, trace, events, ctrl, callbacks, dial };
+}
+
+test("relay follows the pinned answer and channel contract without logging the offer, endpoint or packets", async (t) => {
+	const { peer, channel, trace, events, callbacks, dial } = harness(t);
+	const pending = dial();
+	assert.deepEqual(peer.createDataChannel.mock.calls[0].arguments, [
+		"pre-negotiated",
+		{ id: 0, negotiated: true, unordered: true, maxRetransmits: 0 },
+	]);
+	assert.deepEqual(peer.setLocalDescription.mock.calls[0].arguments, ["offer"]);
+	const offer =
+		"v=0\r\na=setup:actpass\r\na=ice-ufrag:private-local\r\na=ice-pwd:private-local\r\na=fingerprint:sha-256 private-fingerprint\r\na=candidate:private-local\r\na=max-message-size:65536\r\n";
+	events.offer(offer);
+	const [answer, type] = peer.setRemoteDescription.mock.calls[0].arguments;
+	assert.equal(type, "answer");
+	assert.equal(answer, transport.answer(offer, endpoint));
+	assert.match(answer, /a=setup:passive/);
+	assert.match(answer, /a=fingerprint:sha-256 F9:CA:/);
+	assert.match(answer, /a=max-message-size:1500/);
+	assert.doesNotMatch(answer, /private-local/);
+	events.candidate("candidate:1 1 UDP 1 192.0.2.4 5555 typ host");
+	events.candidate("candidate:2 1 UDP 1 2001:db8::4 5555 typ host");
+	events.gathering("complete");
+	events.ice("checking");
+	events.ice("checking");
+	events.peer("private-raw-state");
+	peer.getSelectedCandidatePair = () => ({ local: endpoint, remote: endpoint });
+	events.ice("completed");
+	events.open();
+	const live = await pending;
+	const packet = Buffer.from("private-packet");
+	live.send(packet);
+	live.send(packet);
+	events.message(packet);
+	events.message("private-text");
+	channel.sendMessageBinary.mock.mockImplementation(() => false);
+	live.send(packet);
+	channel.sendMessageBinary.mock.mockImplementation(() => {
+		throw new Error("private-error");
+	});
+	assert.throws(() => live.send(packet));
+	channel.bufferedAmount = () => 120001;
+	live.send(packet);
+	assert.equal(channel.sendMessageBinary.mock.callCount(), 4);
+	live.close();
+	events.error("private-error");
+	events.message(packet);
+	assert.equal(callbacks.onPacket.mock.callCount(), 1);
+	assert.equal(callbacks.onClose.mock.callCount(), 1);
+	assert.equal(peer.close.mock.callCount(), 1);
+	assert.equal(trace.filter((x) => x.event === "relayFirstSent").length, 1);
+	assert.equal(trace.filter((x) => x.event === "relayState").length, 3);
+	const summary = trace.at(-1);
+	assert.equal(summary.event, "relaySummary");
+	assert.equal(summary.selected, true);
+	assert.deepEqual(
+		[
+			summary.ipv4,
+			summary.ipv6,
+			summary.sent,
+			summary.received,
+			summary.buffered,
+			summary.dropped,
+			summary.sendErrors,
+		],
+		[1, 1, 2, 1, 1, 1, 1],
+	);
+	assert.doesNotMatch(
+		JSON.stringify(trace),
+		/private|192\.0|2001:|5555|9999|F9:CA/,
+	);
+});
+
+test("cancel, timeout, failure and a slow open settle once and discard late callbacks", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	for (const mode of ["cancel", "timeout", "failure", "success"]) {
+		const { dial, ctrl, events, peer, trace, callbacks } = harness(t);
+		const pending = dial();
+		peer.getSelectedCandidatePair = () => {
+			throw new Error("unavailable");
+		};
+		events.ice("checking");
+		t.mock.timers.tick(9999);
+		if (mode === "cancel") ctrl.abort();
+		if (mode === "timeout") t.mock.timers.tick(1);
+		if (mode === "failure") events.ice("failed");
+		if (mode === "success") {
+			events.open();
+			const live = await pending;
+			t.mock.timers.tick(20000);
+			assert.equal(peer.close.mock.callCount(), 0);
+			live.close();
+		} else await assert.rejects(pending, /closed|Timed out|failed/);
+		events.open();
+		events.close();
+		events.offer("late");
+		events.peer("connected");
+		assert.equal(trace.at(-1).event, "relaySummary");
+		assert.equal(trace.at(-1).selected, null);
+		assert.equal(peer.setRemoteDescription.mock.callCount(), 0);
+		assert.equal(peer.close.mock.callCount(), 1);
+		assert.equal(callbacks.onClose.mock.callCount(), 1);
+	}
+});
+
+test("native module creates an offline offer through the same runtime as the call manager", async () => {
+	const native = await import("node-datachannel");
+	assert.equal(
+		native.PeerConnection,
+		createRequire(import.meta.url)("node-datachannel").PeerConnection,
+	);
+	await checkRelayOffer(transport);
+});
+
+// Substitute a second local peer for the remote answer. Both sides retain
+// certificate verification. Only the local peer supplies test candidates.
+test("negotiated native relay channel exchanges binary data both ways on loopback", {
+	timeout: 10000,
+}, async (t) => {
+	const config = {
+		iceServers: [],
+		disableAutoNegotiation: true,
+		bindAddress: "127.0.0.1",
+	};
+	const local = transport.createPeer("test-local", config);
+	const remote = transport.createPeer("test-remote", config);
+	const other = remote.createDataChannel(transport.label, transport.options);
+	const ready = Promise.withResolvers();
+	const inbound = Promise.withResolvers();
+	const outbound = Promise.withResolvers();
+	const trace = [];
+	other.onClosed(() => {});
+	other.onOpen(() => ready.resolve());
+	other.onMessage((packet) => outbound.resolve(packet));
+	remote.onStateChange(() => {});
+	remote.onLocalDescription((answer) =>
+		local.setRemoteDescription(answer, "answer"),
+	);
+	remote.onLocalCandidate((candidate, mid) => {
+		if (candidate.includes(" 127.0.0.1 "))
+			local.addRemoteCandidate(candidate, mid);
+	});
+	const ctrl = new AbortController();
+	t.after(() => {
+		ctrl.abort();
+		other.close();
+		remote.close();
+	});
+	const adapter = {
+		...transport,
+		answer: (offer) => offer,
+		createPeer() {
+			return new Proxy(local, {
+				get(target, name) {
+					if (name === "setRemoteDescription")
+						return (offer) => {
+							remote.setRemoteDescription(offer, "offer");
+							remote.setLocalDescription("answer");
+						};
+					return target[name].bind(target);
+				},
+			});
+		},
+	};
+	const channel = await dialTransport(
+		adapter,
+		{ ip: "127.0.0.1" },
+		{
+			onClose() {},
+			onPacket(data) {
+				inbound.resolve(data);
+			},
+		},
+		{
+			timeoutMs: 5000,
+			signal: ctrl.signal,
+			report: (event, data) => trace.push({ event, ...data }),
+		},
+	);
+	await ready.promise;
+	channel.send(Buffer.from([1, 2, 3]));
+	other.sendMessageBinary(Buffer.from([4, 5, 6]));
+	assert.deepEqual([...(await outbound.promise)], [1, 2, 3]);
+	assert.deepEqual([...(await inbound.promise)], [4, 5, 6]);
+	channel.close();
+	assert.equal(trace.at(-1).selected, true);
+	assert.equal(trace.at(-1).received, 1);
+	assert.equal(trace.at(-1).sent, 1);
+});

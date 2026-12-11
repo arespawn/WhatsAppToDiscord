@@ -35,10 +35,10 @@ const metrics = [
 	"sinkDropped",
 ];
 
-export function logCall(s, event) {
+export function logCall(s, event, transport) {
 	const media = {};
 	try {
-		const stats = s.call?.stats?.();
+		const stats = !transport && s.call?.stats?.();
 		for (const key of metrics)
 			if (Number.isFinite(stats?.[key])) media[key] = stats[key];
 	} catch {
@@ -47,14 +47,16 @@ export function logCall(s, event) {
 	state.logger?.info?.(
 		{
 			event,
+			sequence: s.sequence,
+			transport,
 			direction: s.offer ? "incoming" : "outgoing",
 			phase: s.phase,
 			elapsedMs: Date.now() - s.received,
 			audioStarted: Boolean(s.audio),
 			relay: s.relay,
 			relayAttempt: s.relayAttempt,
-			media,
-			frames: s.audio?.stats?.(),
+			media: transport ? undefined : media,
+			frames: transport ? undefined : s.audio?.stats?.(),
 		},
 		"WhatsApp call progress",
 	);

@@ -101,7 +101,14 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Packaged call checks
 
-Run `npm run build:bin:smoke` with the matching runtime beside the executable. Verify the packaged voice engine starts offline. For beta.4, use a local macOS build before publishing. Start a call from a linked direct chat, join the private room and have the other person answer. Confirm both people hear speech until an intentional hangup, the room closes and the card updates without edit warnings. If either side hears silence or the call drops, inspect the call progress counters and repeat locally after fixing the failure.
+Run `node --test tests/callRelay.test.js tests/calls.test.js` for the native loopback, cancellation, retry, voice and room checks. The loopback test substitutes a local peer for the remote answer. Run `npm run build:bin:smoke` with the matching runtime beside the executable. Verify the packaged voice engine and offline relay offer checks both pass. These checks do not contact WhatsApp.
+
+For beta.4, test the local macOS package before publishing. Use the existing linked session and a willing test partner.
+
+1. Place an outgoing direct call from Discord. Answer an incoming direct call in Discord separately.
+2. Keep each connected for at least 60 seconds after answer. Confirm both people can repeat distinct phrases, pause and resume. Check `bridgeStarted` and the input and output counters in both directions. Relay packets alone do not prove audibility.
+3. End one call from the phone and one from Discord. Check that both ends disconnect, the private room closes, the card updates once and another call works.
+4. For a failure, compare the last `relaySummary` per attempt, the media counters and the bridge status. Keep the previous matching executable and runtime for rollback. Repeat locally after correcting the failing step.
 
 ## Baileys compatibility
 

@@ -33,7 +33,9 @@ const eligible = () =>
 	(config().enabled || config().receptionist || config().reply !== "off");
 const allowed = (jid, alt) =>
 	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
+let nextSequence = 0;
 const sessionFor = (jid, target, offer = null) => ({
+	sequence: ++nextSequence,
 	jid,
 	target,
 	offer,
@@ -72,7 +74,7 @@ export class CallBridge {
 			this.media = this.runtime();
 			const { voip } = this.media;
 			const manager = voip.createCallManager(socket, {
-				dialRelay: createRelayDialer(voip, this, socket),
+				dialRelay: createRelayDialer(voip, this, socket, this.media.transport),
 			});
 			this.engineIssue = null;
 			this.manager = manager;
@@ -621,15 +623,29 @@ export class CallBridge {
 		s.phase = "connecting";
 		clearTimeout(s.timer);
 		safe(this.display(s));
+		// The engine can dial the relay before it returns the call handle.
+		// Bound that wait separately from ringing and the later media wait.
+		s.abort = new AbortController();
+		logCall(s, s.offer ? "acceptStarted" : "placeStarted");
+		s.timer = setTimeout(
+			() => {
+				if (this.current === s && !s.call)
+					safe(this.finish(s, s.failure ?? "WhatsApp call setup timed out"));
+			},
+			s.offer ? 30000 : 45000,
+		);
 		try {
 			const call = s.offer
 				? await s.offer.accept({ video: false })
 				: await this.manager.place(s.jid, { video: false });
-			if (!this.valid(s)) {
+			clearTimeout(s.timer);
+			if (this.current !== s) {
 				await call.hangup();
 				return;
 			}
 			s.call = call;
+			if (!this.valid(s)) return this.finish(s, "Disconnected");
+			logCall(s, s.offer ? "acceptReturned" : "placeReturned");
 			const { voip } = this.media;
 			observeCall(s, call);
 			call.once("ended", (_, final) =>
@@ -637,7 +653,6 @@ export class CallBridge {
 			);
 			if (call.state?.status === "ended")
 				return this.finish(s, callEnded(s, call.state.endReason));
-			s.abort = new AbortController();
 			await voip.entersState(
 				call,
 				voip.CallStatus.Active,
@@ -660,6 +675,8 @@ export class CallBridge {
 			s.progress.unref();
 			await this.display(s);
 		} catch (error) {
+			if (this.current !== s) return;
+			if (!s.call) logCall(s, s.offer ? "acceptFailed" : "placeFailed");
 			const timeout =
 				error.name === "AbortError" || error.name === "TimeoutError";
 			await this.finish(
@@ -688,20 +705,33 @@ export class CallBridge {
 			connection.destroy();
 		if (room) await this.removeRoom(room).catch(warn);
 	}
-	async finish(s, status) {
+	async finish(s, status, { waitForDiscord = true } = {}) {
 		if (!s || this.current !== s) return;
 		this.current = null;
 		clearInterval(s.progress);
 		if (s.call && s.phase !== "voicemail") logCall(s, status);
 		s.phase = "done";
 		s.status = status;
-		s.abort?.abort();
 		clearTimeout(s.timer);
-		await Promise.allSettled([
-			this.closeRoom(s),
-			s.call?.hangup(),
-			this.display(s),
-		]);
+		// Ask WhatsApp to hang up before closing the live transport. Cleanup
+		// continues independently if a Discord request is slow.
+		const hangup = Promise.allSettled([s.call?.hangup()]);
+		s.abort?.abort();
+		const cleanup = Promise.allSettled([this.closeRoom(s), this.display(s)]);
+		if (waitForDiscord) await Promise.all([hangup, cleanup]);
+		else {
+			let timer;
+			try {
+				await Promise.race([
+					hangup,
+					new Promise((resolve) => {
+						timer = setTimeout(resolve, 750);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		}
 	}
 }
 export const calls = new CallBridge();

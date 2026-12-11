@@ -144,7 +144,15 @@ If an older build keeps an outdated runtime, stop WA2DC and rename `runtime/` to
 
 ### Why did someone answer but hear nothing?
 
-An answered phone can still be waiting for the audio relay. Check the last call card and the **WhatsApp call progress** log entries. During setup, WA2DC can retry the relay once without ringing the phone again. If both attempts time out, WA2DC requests a hangup. If the phone is still connected, end the call there. When the log shows `relayRetry` followed by `relayOpenFailed`, check outbound UDP access from the bot host or try a different network. A `relayOpened` entry confirms that the channel opened. Wait for `bridgeStarted` before testing speech. If the bridge started, compare the Discord and WhatsApp input counts while each person speaks. The counters exclude silence inserted by WA2DC. They cannot confirm what someone actually heard.
+An answered phone can still be waiting for the audio relay. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
+
+Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
+
+- **No path selected.** If `answerApplied` is true, `ice` stays at `checking` and `selected` is false, the bridge hasn't found a working network path. A timeout alone cannot identify the cause. Check that the host allows outbound UDP and replies. You normally do not need router port forwarding.
+- **Path selected, channel closed during setup.** If `selected` is true but `open` is false, the network checks progressed further. Keep the peer state and last step for troubleshooting. A null selection means the native library could not report it.
+- **Channel opened.** Check for `relayOpened` and then `bridgeStarted`. If audio started, compare `discordIn` with `toWhatsapp` and `whatsappIn` with `toDiscord` in `audioProgress` while each person speaks. These counts exclude padding added by WA2DC. Only the listeners can confirm that speech was audible.
+
+For support, share only the relevant call progress entries after checking them for sensitive information. Keep full logs, pairing codes and storage private.
 
 ### How are packaged updates rolled back?
 

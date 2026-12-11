@@ -94,6 +94,10 @@ Lottie rendering reuses its compiled bootstrap but creates a fresh window and an
 
 `npm run build:bin` creates an executable plus `build/runtime/`. The runtime sidecar contains modules that cannot be relied on inside the pkg bundle, including `sharp`, `canvas`, `jsdom`, and `lottie-web`.
 
+At startup, `src/runtimeHealth.js` checks the local release stamp and package versions. The packaged runner tests the native libraries, an Opus round trip and VoIP WASM in a separate process with a mock socket before loading live clients. The child releases native file handles before repair. The parent stages a signed repair beside the installation, checks it before switching directories, and retries on the next startup if needed. Smoke mode fails on an invalid local pair without downloading a replacement.
+
 Release automation publishes a matching signed `${binary}.runtime.tar.gz` archive. Packaged startup can bootstrap a missing/unusable `runtime/`, `/update` replaces the executable and sidecar together, and rollback restores both matching backups. Do not describe moving a packaged executable without its runtime sidecar as fully supported.
 
 `src/calls/` owns the per-socket call manager, Discord room lifecycle, access controls and audio mixer. Source and Docker installs resolve dependencies locally. The binary loads baileys-voip, its Baileys peer, node-datachannel, opusscript and @discordjs/voice with DAVE from the signed runtime sidecar when calling is enabled. Keep native bindings and VoIP WASM with those packages.
+
+The audio bridge waits for Active and allows up to 20 seconds to open a relay within the existing call deadline. A malformed Discord Opus packet is dropped. Live playback can resume after the WhatsApp sink becomes ready again. Call diagnostics allowlist engine events and numeric counters. The bridge logs transitions, progress every ten seconds and a final summary. Input and output counts measure 20 ms frames at the bridge boundary. Output counts represent frames passed to the players, not delivery receipts. Padding is counted separately. The Discord edit handler skips the bot's own edits after pin processing.

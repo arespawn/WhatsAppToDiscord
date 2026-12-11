@@ -3,7 +3,6 @@ import dns from "node:dns";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -41,6 +40,7 @@ import {
 } from "./internal/whatsappDiscordMediaStaging.js";
 import { createWhatsAppGifToDiscordFileNormalizer } from "./internal/whatsappGifToDiscordNormalization.js";
 import messageStore from "./messageStore.js";
+import { runtimeIssue } from "./runtimeHealth.js";
 import state from "./state.js";
 import storage from "./storage.js";
 import {
@@ -1624,32 +1624,7 @@ const updater = {
 		return `${defaultExeName}.runtime.tar.gz`;
 	},
 
-	getPackagedRuntimeRequire() {
-		if (!process.pkg) {
-			return null;
-		}
-		return createRequire(
-			path.join(this.getRuntimeSidecarPath(), "package.json"),
-		);
-	},
-
-	isRuntimeSidecarUsable() {
-		if (!process.pkg) {
-			return true;
-		}
-		try {
-			fs.accessSync(
-				path.join(this.getRuntimeSidecarPath(), "package.json"),
-				fs.constants.F_OK,
-			);
-			const runtimeRequire = this.getPackagedRuntimeRequire();
-			const sharpFromSidecar = runtimeRequire?.("sharp");
-			const sharp = sharpFromSidecar?.default || sharpFromSidecar || null;
-			return typeof sharp === "function";
-		} catch {
-			return false;
-		}
-	},
+	runtimeIssue,
 
 	get channel() {
 		const envChannel = process.env.WA2DC_UPDATE_CHANNEL?.toLowerCase();
@@ -2070,8 +2045,10 @@ const updater = {
 		}
 	},
 
-	async installRuntimeArchive(archivePath) {
-		const runtimePath = this.getRuntimeSidecarPath();
+	async installRuntimeArchive(
+		archivePath,
+		runtimePath = this.getRuntimeSidecarPath(),
+	) {
 		const tempRoot = await fs.promises.mkdtemp(
 			path.join(os.tmpdir(), "wa2dc-runtime-install-"),
 		);
@@ -2116,102 +2093,79 @@ const updater = {
 	},
 
 	async ensureRuntimeSidecar(versionTag = state.version) {
-		if (!process.pkg) {
-			return true;
-		}
-		if (this.isRuntimeSidecarUsable()) {
-			return true;
-		}
+		state.runtimeWarning = null;
+		if (!process.pkg) return true;
+		const live = this.getRuntimeSidecarPath();
+		const issue = this.runtimeIssue(live, versionTag);
+		if (!issue) return true;
 
-		const normalizedVersion =
-			typeof versionTag === "string" && versionTag.trim()
-				? versionTag.trim()
-				: null;
-		if (!normalizedVersion || !this.supportsSignedSelfUpdate) {
-			state.logger?.warn?.(
-				{
-					versionTag: normalizedVersion,
-					platform: os.platform(),
-					arch: process.arch,
-				},
-				"Packaged runtime sidecar is unavailable and could not be bootstrapped automatically.",
-			);
+		const supported =
+			RELEASE_VERSION_PATTERN.test(versionTag) && this.supportsSignedSelfUpdate;
+		const help = supported
+			? "Restart online to retry or install the matching signed runtime beside the executable."
+			: "Install the matching runtime beside the executable.";
+		state.runtimeWarning = `${issue}. ${help} Keep storage/ intact.`;
+		// Smoke builds must prove that the local pair works without downloading anything.
+		if (!supported || process.env.WA2DC_SMOKE_TEST === "1") {
+			state.logger?.warn(state.runtimeWarning);
 			return false;
 		}
 
-		state.logger?.warn?.(
-			{
-				versionTag: normalizedVersion,
-				runtimePath: this.getRuntimeSidecarPath(),
-			},
-			"Packaged runtime sidecar missing or unusable; attempting signed bootstrap.",
+		state.logger?.warn(
+			{ issue, versionTag },
+			"Downloading the matching signed runtime. Keep storage/ intact.",
 		);
-
-		let staged;
+		let staged, work;
+		let keepBackup = false;
 		try {
-			staged = await this.stageReleaseArtifacts(normalizedVersion, {
-				channel: this.getChannelForVersion(normalizedVersion),
+			staged = await this.stageReleaseArtifacts(versionTag, {
+				channel: this.getChannelForVersion(versionTag),
 				executable: false,
 			});
-		} catch (err) {
-			state.logger?.warn?.(
-				{ err, versionTag: normalizedVersion },
-				"Failed to download and verify the packaged runtime sidecar.",
-			);
-			return false;
-		}
-
-		let backedUp = false;
-		try {
-			backedUp = await this.backupRuntimeSidecar();
-			await this.installRuntimeArchive(staged.runtimeArchivePath);
-			if (!this.isRuntimeSidecarUsable()) {
-				throw new Error("runtime_sidecar_unusable_after_install");
+			// Stage on the live volume. runtime.oldVersion belongs to executable rollback.
+			work = await fs.promises.mkdtemp(`${live}.repair-`);
+			const candidate = path.join(work, "runtime");
+			const previous = path.join(work, "previous");
+			await this.installRuntimeArchive(staged.runtimeArchivePath, candidate);
+			const invalid = this.runtimeIssue(candidate, versionTag);
+			if (invalid) throw new Error(invalid);
+			let moved = false;
+			try {
+				await fs.promises.rename(live, previous);
+				moved = true;
+			} catch (error) {
+				if (error.code !== "ENOENT") throw error;
 			}
-			if (
-				process.env.WA2DC_KEEP_OLD_BINARY !== "1" &&
-				!state.settings?.KeepOldBinary
-			) {
-				await fs.promises
-					.rm(`${this.getRuntimeSidecarPath()}.oldVersion`, {
-						recursive: true,
-						force: true,
-					})
-					.catch(() => {});
+			try {
+				await fs.promises.rename(candidate, live);
+			} catch (error) {
+				if (moved) {
+					keepBackup = true;
+					await fs.promises.rename(previous, live);
+					keepBackup = false;
+				}
+				throw error;
 			}
-			state.logger?.info?.(
-				{
-					versionTag: normalizedVersion,
-					runtimePath: this.getRuntimeSidecarPath(),
-				},
-				"Bootstrapped packaged runtime sidecar from signed release asset.",
+			state.runtimeWarning = null;
+			state.logger?.info(
+				{ versionTag },
+				"Installed and verified the matching packaged runtime.",
 			);
 			return true;
 		} catch (err) {
-			state.logger?.warn?.(
-				{ err, versionTag: normalizedVersion },
-				"Failed to bootstrap packaged runtime sidecar automatically.",
+			state.logger?.warn(
+				{ err, versionTag, backup: keepBackup ? work : undefined },
+				"Runtime repair failed. Continuing with available features. " +
+					state.runtimeWarning,
 			);
-			try {
-				if (backedUp) {
-					await this.restoreRuntimeSidecarBackup();
-				} else {
-					await fs.promises.rm(this.getRuntimeSidecarPath(), {
-						recursive: true,
-						force: true,
-					});
-				}
-			} catch (restoreErr) {
-				state.logger?.warn?.(
-					{ err: restoreErr },
-					"Failed to restore packaged runtime sidecar after bootstrap failure.",
-				);
-			}
 			return false;
 		} finally {
-			await fs.promises
-				.rm(staged.directory, { recursive: true, force: true })
-				.catch(() => {});
+			for (const dir of [staged?.directory, !keepBackup && work]) {
+				if (dir)
+					await fs.promises
+						.rm(dir, { recursive: true, force: true })
+						.catch(() => {});
+			}
 		}
 	},
 

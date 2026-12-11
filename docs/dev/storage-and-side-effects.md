@@ -55,7 +55,8 @@ Working-directory artifacts:
 
 Packaged-install artifacts beside the executable:
 
-- `runtime/`: native/dynamic media sidecar
+- `runtime/` contains the media packages. The `wa2dc` field in its `package.json` records the release, platform, CPU architecture and exact package versions.
+- `runtime.repair-*/` temporarily holds the verified replacement and the previous runtime during automatic repair. Startup removes it after success or a successful restore. If restoration fails, the warning identifies the retained directory containing `previous/`. Repair leaves the update rollback pair alone.
 - `${executable}.oldVersion`: previous executable retained for rollback
 - `runtime.oldVersion/`: matching sidecar backup retained for rollback
 

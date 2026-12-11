@@ -5,6 +5,7 @@ import state from "../state.js";
 import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
 import { card, confirmDecline } from "./controls.js";
+import { callEnded, logCall, observeCall } from "./diagnostics.js";
 import { sendMissedReply } from "./replies.js";
 import {
 	canControl,
@@ -68,9 +69,40 @@ export class CallBridge {
 		if (!eligible() || this.manager) return;
 		try {
 			this.media = this.runtime();
-			const manager = this.media.voip.createCallManager(socket);
+			const { voip } = this.media;
+			// Give slow relay handshakes more time within the existing call deadline.
+			const dial = voip.createNodeDatachannelDialer?.({ timeoutMs: 20000 });
+			const manager = voip.createCallManager(socket, {
+				dialRelay:
+					dial &&
+					(async (endpoint, events) => {
+						const session = this.current;
+						try {
+							return await dial(endpoint, events);
+						} catch (error) {
+							if (session && this.current === session) {
+								session.failure = /timed out/i.test(error?.message)
+									? "WhatsApp relay connection timed out"
+									: "WhatsApp relay connection failed";
+								logCall(session, "relayOpenFailed");
+							}
+							throw error;
+						}
+					}),
+			});
+			this.engineIssue = null;
 			this.manager = manager;
-			manager.on("error", warn);
+			manager.on("error", () =>
+				state.logger?.warn?.("WhatsApp call manager reported an error."),
+			);
+			manager.ready?.catch(() => {
+				if (this.manager !== manager) return;
+				this.manager = null;
+				this.engineIssue =
+					"Could not initialize baileys-voip. Check the runtime and restart.";
+				state.logger?.warn?.(this.engineIssue);
+				safe(manager.destroy());
+			});
 			manager.on("incoming", (offer) => safe(this.incoming(offer, manager)));
 			manager.on("missed", (id, reason) =>
 				this.notice(
@@ -90,8 +122,13 @@ export class CallBridge {
 					outcome === "rejected",
 				),
 			);
-		} catch {
-			warn();
+		} catch (error) {
+			this.engineIssue = error.runtimePackage
+				? "Cannot load " +
+					error.runtimePackage +
+					". Check the runtime and restart."
+				: "Call engine initialization failed. Check the runtime and restart.";
+			state.logger?.warn?.(this.engineIssue);
 		}
 	}
 	async detach(socket = this.socket) {
@@ -293,8 +330,10 @@ export class CallBridge {
 		const target = interaction.channel;
 		const candidates = utils.discord.channelIdToJids(target.id);
 		const jid = candidates[0];
-		if (!this.manager || !permitted() || !config().enabled)
+		if (!permitted() || !config().enabled || !this.socket)
 			return "Calling is off or WhatsApp is disconnected.";
+		if (!this.manager)
+			return "The call engine is unavailable. Check /callstatus in the control channel.";
 		if (
 			candidates.length !== 1 ||
 			!allowed(jid) ||
@@ -608,19 +647,20 @@ export class CallBridge {
 			}
 			s.call = call;
 			const { voip } = this.media;
-			call.on("error", warn);
+			observeCall(s, call);
 			call.once("ended", (_, final) =>
-				safe(
-					this.finish(
-						s,
-						final?.endReason?.reason === "declined" ? "Declined" : "Call ended",
-					),
-				),
+				safe(this.finish(s, callEnded(s, final?.endReason))),
 			);
+			if (call.state?.status === "ended")
+				return this.finish(s, callEnded(s, call.state.endReason));
+			s.abort = new AbortController();
 			await voip.entersState(
 				call,
 				voip.CallStatus.Active,
-				s.offer ? 30000 : 45000,
+				AbortSignal.any([
+					s.abort.signal,
+					AbortSignal.timeout(s.offer ? 30000 : 45000),
+				]),
 			);
 			if (!this.valid(s) || s.phase !== "connecting" || !s.room)
 				return this.finish(s, "Disconnected");
@@ -630,9 +670,23 @@ export class CallBridge {
 				safe(this.finish(s, "Audio unavailable")),
 			);
 			this.reconcile();
+			if (!this.valid(s)) return;
+			logCall(s, "bridgeStarted");
+			s.progress = setInterval(() => logCall(s, "audioProgress"), 10000);
+			s.progress.unref();
 			await this.display(s);
-		} catch {
-			await this.finish(s, "Call didn’t connect");
+		} catch (error) {
+			const timeout =
+				error.name === "AbortError" || error.name === "TimeoutError";
+			await this.finish(
+				s,
+				s.failure ??
+					(s.phase === "active"
+						? "Audio bridge failed to start"
+						: timeout
+							? "Timed out waiting for WhatsApp audio"
+							: "Call didn’t connect"),
+			);
 		}
 	}
 	async closeRoom(s) {
@@ -653,6 +707,8 @@ export class CallBridge {
 	async finish(s, status) {
 		if (!s || this.current !== s) return;
 		this.current = null;
+		clearInterval(s.progress);
+		if (s.call && s.phase !== "voicemail") logCall(s, status);
 		s.phase = "done";
 		s.status = status;
 		s.abort?.abort();

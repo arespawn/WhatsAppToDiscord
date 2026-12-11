@@ -38,7 +38,7 @@
 	},
 	"dependencies": {
 		"@discordjs/voice": "0.19.2",
-		"baileys": "7.2.0",
+		"baileys": "7.2.1",
 		"baileys-voip": "0.1.1",
 		"canvas": "^3.2.3",
 		"discord.js": "^14.25.1",
@@ -65,9 +65,6 @@
 		"form-data": "4.0.5",
 		"protobufjs": "7.6.6",
 		"ws": "8.23.1",
-		"music-metadata": {
-			"file-type": "21.3.3"
-		},
 		"link-preview-js": {
 			"undici": "8.12.3"
 		},
@@ -84,8 +81,7 @@
 			"tar-fs": "2.1.4"
 		},
 		"baileys": {
-			"link-preview-js": "$link-preview-js",
-			"music-metadata": "11.16.1"
+			"link-preview-js": "$link-preview-js"
 		},
 		"css-what": "8.1.0"
 	}

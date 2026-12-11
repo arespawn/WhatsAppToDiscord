@@ -99,13 +99,17 @@ The build host's Node.js version and pkg's embedded Node.js version are independ
 
 If patched packaged artifacts are unavailable, the operator fallback is the documented [source installation conversion](../setup.md#move-a-packaged-installation-to-source) with a verified patched Node.js release and the same stable application tag. Describe this as a deployment workaround; a documentation update does not patch previously published executables or images.
 
+## Packaged call checks
+
+Run `npm run build:bin:smoke` with the matching runtime beside the executable. Verify the packaged voice engine starts offline. For beta.4, use a local macOS build before publishing. Start a call from a linked direct chat, join the private room and have the other person answer. Confirm both people hear speech until an intentional hangup, the room closes and the card updates without edit warnings. If either side hears silence or the call drops, inspect the call progress counters and repeat locally after fixing the failure.
+
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.2.0` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository currently pins Baileys `7.2.1` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
 
-The regression tests cover upstream behavior and the remaining postinstall patches. Baileys now handles QR refresh, pre-auth acks, newsletter routes and per-payload upload handles. The patch preserves server thumbnails and transcode hints. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
+The regression tests cover upstream behavior and the remaining postinstall patches. Baileys now handles QR refresh, pre-auth acks, newsletter routes and per-payload upload handles. Baileys also handles newsletter thumbnails. The patch retains the extra video transcode hint. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
 
 Compatibility coverage includes the following.
 
@@ -128,7 +132,7 @@ Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatest
 
 When changing dependencies, verify ESM bundle, pkg CJS bundle, native/dynamic assets, and sidecar install/update/rollback paths. Packages with top-level `await`, runtime filesystem lookup, or native addons require explicit packaged verification.
 
-Discord REST intentionally uses Undici 6 through the `undici6` alias and the matching `discord.js` / `@discordjs/rest` overrides. Keep those on the same patched 6.x version while updating the application's Undici 7 independently. The Baileys `music-metadata` override must include malformed-media security fixes while retaining the bundling-compatible `file-type` override. Audit every installed copy, including transitive dependencies and the generated runtime sidecar.
+Discord REST intentionally uses Undici 6 through the `undici6` alias and the matching `discord.js` / `@discordjs/rest` overrides. Keep those on the same patched 6.x version while updating the application's Undici 7 independently. Baileys 7.2.1 removed its `music-metadata` dependency, so both related overrides were removed. Audit every installed copy, including transitive dependencies and the generated runtime sidecar.
 
 Generated `out.js`, `out.cjs`, and `build/` artifacts must not be edited or committed manually.
 

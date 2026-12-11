@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
-import { loadVoiceRuntime, mixFrame } from "../src/calls/audio.js";
+import { bridgeAudio, loadVoiceRuntime, mixFrame } from "../src/calls/audio.js";
 import { CallBridge } from "../src/calls/bridge.js";
 import { callCommands } from "../src/calls/commands.js";
 import { builtin } from "../src/calls/greetingFiles.js";
@@ -474,4 +474,125 @@ test("a second caller gets a missed reply without interrupting an existing sessi
 	assert.equal(sent.callCount(), 1);
 	assert.equal(sent.calls[0].arguments[0], second.caller);
 	state.sentMessages.delete(sent.calls[0].arguments[2].messageId);
+});
+
+test("answered call without active media reports the relay failure and releases the room", async (t) => {
+	const { bridge, room, interaction, events, call, removeRoom, audio } =
+		setup(t);
+	const logs = [];
+	const previous = state.logger;
+	t.after(() => {
+		state.logger = previous;
+	});
+	state.logger = { info: (entry) => logs.push(entry) };
+	call.state = { status: "connecting" };
+	call.stats = () => ({ rtpReceived: 0, privateId: "private-value" });
+	bridge.media.voip.entersState = (_, __, signal) =>
+		new Promise((_, reject) =>
+			signal.addEventListener("abort", () => reject(signal.reason)),
+		);
+	room.members.set("1", member("1"));
+	await bridge.dial(interaction("1"));
+	await flush();
+	call.emit("debug", {
+		type: "relayAllocateTimedOut",
+		endpoint: "private-value",
+	});
+	call.emit(
+		"ended",
+		{},
+		{ endReason: { by: "media", detail: "private-value" } },
+	);
+	await flush();
+	assert.equal(bridge.current, null);
+	assert.equal(removeRoom.mock.callCount(), 1);
+	assert.equal(audio.sync.mock.callCount(), 0);
+	assert.match(events.at(-1).content, /relay allocation timed out/);
+	assert.ok(logs.some((l) => l.event === "connecting" && !l.audioStarted));
+	assert.doesNotMatch(JSON.stringify(logs), /private-value/);
+});
+
+test("an active call keeps the actual end reason on its card", async (t) => {
+	const { bridge, room, interaction, events, call } = setup(t);
+	room.members.set("1", member("1"));
+	await bridge.dial(interaction("1"));
+	await flush();
+	assert.match(events.at(-1).content, /Connected/);
+	call.emit("ended", {}, { endReason: { by: "connection" } });
+	await flush();
+	assert.match(events.at(-1).content, /WhatsApp disconnected/);
+});
+
+test("live players relay speech in both directions and recover after an idle or damaged packet", async (t) => {
+	const media = loadVoiceRuntime();
+	const { Opus } = media;
+	const dcIn = new PassThrough({ objectMode: true });
+	const waIn = new PassThrough();
+	const dcCodec = new Opus(48000, 2, Opus.Application.VOIP);
+	const dcDecode = new Opus(48000, 2, Opus.Application.VOIP);
+	const heard = { dc: false, wa: false };
+	const connection = {
+		state: { status: "ready" },
+		receiver: { subscribe: () => dcIn },
+		subscribe(player) {
+			return player.subscribe(this);
+		},
+		onSubscriptionRemoved() {},
+		setSpeaking() {},
+		dispatchAudio() {},
+		prepareAudioPacket(packet) {
+			const pcm = dcDecode.decode(packet);
+			if (pcm.some((_, i) => i % 2 === 0 && Math.abs(pcm.readInt16LE(i)) > 500))
+				heard.dc = true;
+		},
+	};
+	let ready = false;
+	const sink = {
+		ready: () => ready,
+		writeFrame(frame) {
+			if (frame.some((sample) => Math.abs(sample) > 500)) heard.wa = true;
+		},
+	};
+	const call = {
+		receiver: { subscribe: () => waIn },
+		subscribe(player) {
+			player.subscribe(sink);
+			return { unsubscribe: () => player.unsubscribe(sink) };
+		},
+	};
+	let failed = false;
+	const audio = bridgeAudio(media, connection, call, () => {
+		failed = true;
+	});
+	t.after(() => {
+		audio.close();
+		dcCodec.delete();
+		dcDecode.delete();
+	});
+	audio.sync(["caller"]);
+	const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	await delay(160);
+	assert.equal(audio.stats().toWhatsapp, 0);
+	assert.equal(audio.stats().toDiscord, 0);
+	assert.ok(audio.stats().whatsappPadding > 0);
+	ready = true;
+	const stereo = Buffer.alloc(3840);
+	const mono = Buffer.alloc(640);
+	for (let i = 0; i < 960; i++) {
+		const sample = Math.round(10000 * Math.sin((i * Math.PI) / 48));
+		stereo.writeInt16LE(sample, 4 * i);
+		stereo.writeInt16LE(sample, 4 * i + 2);
+		if (i % 3 === 0) mono.writeInt16LE(sample, (i / 3) * 2);
+	}
+	dcIn.write(Buffer.alloc(2, 255));
+	for (let i = 0; i < 9; i++) dcIn.write(dcCodec.encode(stereo, 960));
+	for (let i = 0; i < 60 && !heard.wa; i++) await delay(25);
+	assert.ok(heard.wa);
+	assert.equal(audio.stats().toDiscord, 0);
+	for (let i = 0; i < 9; i++) waIn.write(mono);
+	for (let i = 0; i < 60 && !heard.dc; i++) await delay(25);
+	assert.ok(heard.dc);
+	assert.ok(audio.stats().toWhatsapp > 0 && audio.stats().toDiscord > 0);
+	assert.ok(audio.stats().decodeErrors > 0);
+	assert.equal(failed, false);
 });

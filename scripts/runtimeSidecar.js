@@ -3,19 +3,10 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const require = createRequire(import.meta.url);
+import packageInfo from "../package.json" with { type: "json" };
+import { runtimePackages } from "../src/runtimeHealth.js";
 
-const RUNTIME_SIDECAR_DEPENDENCIES = Object.freeze([
-	"sharp",
-	"canvas",
-	"jsdom",
-	"lottie-web",
-	"baileys",
-	"baileys-voip",
-	"@discordjs/voice",
-	"opusscript",
-	"node-datachannel",
-]);
+const require = createRequire(import.meta.url);
 
 const RUNTIME_SIDECAR_PACKAGE = Object.freeze({
 	private: true,
@@ -56,7 +47,7 @@ const readInstalledPackageJson = (packageName) => {
 };
 
 const getRuntimeSidecarPackageSpecs = () =>
-	RUNTIME_SIDECAR_DEPENDENCIES.map((packageName) => {
+	runtimePackages.map((packageName) => {
 		try {
 			const packageJson = readInstalledPackageJson(packageName);
 			return `${packageName}@${packageJson.version}`;
@@ -67,10 +58,21 @@ const getRuntimeSidecarPackageSpecs = () =>
 		}
 	});
 
-const writeRuntimeSidecarPackage = (runtimeDir) => {
+const writeRuntimeSidecarPackage = (runtimeDir, specs, options) => {
+	const wa2dc = {
+		version: `v${packageInfo.version}`,
+		platform: options.targetOs || process.platform,
+		arch: options.targetCpu || process.arch,
+		packages: Object.fromEntries(
+			specs.map((spec) => {
+				const at = spec.lastIndexOf("@");
+				return [spec.slice(0, at), spec.slice(at + 1)];
+			}),
+		),
+	};
 	fs.writeFileSync(
 		path.join(runtimeDir, "package.json"),
-		`${JSON.stringify(RUNTIME_SIDECAR_PACKAGE, null, 2)}\n`,
+		`${JSON.stringify({ ...RUNTIME_SIDECAR_PACKAGE, wa2dc }, null, 2)}\n`,
 	);
 };
 
@@ -100,7 +102,7 @@ const prepareRuntimeSidecar = (
 ) => {
 	fs.rmSync(runtimeDir, { recursive: true, force: true });
 	fs.mkdirSync(runtimeDir, { recursive: true });
-	writeRuntimeSidecarPackage(runtimeDir);
+	writeRuntimeSidecarPackage(runtimeDir, packageSpecs, installOptions);
 	installRuntimeSidecarPackages(runtimeDir, packageSpecs, installOptions);
 };
 

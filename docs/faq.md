@@ -136,6 +136,16 @@ Yes, but it uses unofficial WhatsApp Web integration and could be affected by ac
 
 Yes, in the 2.7 beta. Enable [voice calls](configuration.md#voice-calls) to answer or place a WhatsApp call in Discord. You can answer video offers with audio. To see or send video, use WhatsApp. If the bot cannot move you, join the room from its private reply. Discord audio reception is experimental.
 
+### How do I refresh the packaged runtime?
+
+On a supported packaged installation, restart online. WA2DC checks the runtime beside the executable and automatically installs the matching signed version. If a repair fails, check the startup warning and `/callstatus`. Messaging can continue when only voice dependencies are missing.
+
+If an older build keeps an outdated runtime, stop WA2DC and rename `runtime/` to an unused backup name such as `runtime.before-repair/`. Keep `storage/` and `runtime.oldVersion/` intact. Restart online from the same working directory to trigger the download. If that fails, stop the bot and restore the backup or install the [matching runtime archive](setup.md#packaged-binary). With calls enabled, check for **Call engine loaded** in `/callstatus`. No new pairing is required for a runtime replacement.
+
+### Why did someone answer but hear nothing?
+
+An answered phone can still be waiting for the audio relay. Check the last call card and the **WhatsApp call progress** log entries. A relay timeout means the audio link failed to open in time. Check outbound UDP access from the bot host. If the bridge started, compare the Discord and WhatsApp input counts while each person speaks. The counters exclude silence inserted by WA2DC. They cannot confirm what someone actually heard.
+
 ### How are packaged updates rolled back?
 
 `/update` first downloads the complete executable/runtime pair to a private staging directory. It verifies the signed release manifest, size, SHA-256 hash, and RSA signature of each asset before changing the installation. It then keeps the previous executable and matching runtime sidecar when possible. `/rollback` restores them manually; the watchdog also rolls back automatically after an unhealthy updated startup. Docker users should pin or pull an older image tag, and source users should check out an older revision.

@@ -596,7 +596,7 @@ Usage: `/calloperator action:<add|remove|list> user:[user] role:[role]`
 
 ### `/callstatus`
 
-Check settings, connection state and required server permissions from the control channel.
+Check settings, connection state and required server permissions from the control channel. If the voice engine cannot load, check the runtime warning and follow [runtime recovery](faq.md#how-do-i-refresh-the-packaged-runtime).
 
 Usage: `/callstatus`
 

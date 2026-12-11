@@ -226,7 +226,9 @@ suppressSecretBearingDependencyConsoleLogs();
 	state.logger.info("Starting");
 
 	if (process.pkg) {
-		await utils.updater.ensureRuntimeSidecar(version);
+		const ready = await utils.updater.ensureRuntimeSidecar(version);
+		if (isSmokeTest && !ready) throw new Error(state.runtimeWarning);
+		if (ready) state.logger.info("Packaged runtime and voice engine verified.");
 	}
 
 	try {

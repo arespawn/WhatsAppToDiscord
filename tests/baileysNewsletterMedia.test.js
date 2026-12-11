@@ -69,6 +69,10 @@ test("newsletter uploads use dedicated endpoints and retain server metadata", as
 			new RegExp(`^/newsletter/newsletter-${mediaType}/`),
 		);
 		assert.match(requests.at(-1).path, /server_thumb_gen=1/u);
+		assert.equal(
+			requests.at(-1).path.includes("server_transcode=1"),
+			mediaType === "video",
+		);
 		assert.equal(result.handle, "synthetic-handle");
 		assert.equal(result.thumbnailDirectPath, "/thumb");
 		assert.equal(result.thumbnailSha256, "YWJj");
@@ -134,9 +138,7 @@ test("newsletter stanzas retain the handle for retries and keep text sends uncha
 	);
 	const branch = source.slice(
 		source.indexOf("            if (isNewsletter) {"),
-		source.indexOf(
-			"            const mediaType = getMediaType(message.pollCreationOptionImageMessage",
-		),
+		source.indexOf("            const mediaType = getEncMediaType(message);"),
 	);
 	const imageMessage = { directPath: "/m1/stanza" };
 	registerNewsletterMediaHandle(imageMessage, "stanza-handle");

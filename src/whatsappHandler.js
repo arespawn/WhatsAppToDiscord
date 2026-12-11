@@ -177,6 +177,13 @@ const createBaileysLogger = (baseLogger) => {
 	};
 	for (const level of levels) {
 		logger[level] = (...args) => {
+			// Rust's raw VoIP traces embed call IDs and relay details. The call
+			// bridge emits allowlisted state transitions and frame counts instead.
+			if (
+				typeof args[0]?.target === "string" &&
+				args[0].target.startsWith("whatsapp_rust::voip")
+			)
+				return;
 			const target =
 				typeof baseLogger?.[level] === "function"
 					? baseLogger[level]

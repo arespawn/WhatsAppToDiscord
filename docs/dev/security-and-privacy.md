@@ -58,6 +58,10 @@ This mitigation covers the known certificate paths and may reject legitimate sit
 
 WA2DC intentionally uses Discord's guild, channel, role, and application-command permissions. Keep the control channel private and do not imply per-user authorization exists in WA2DC.
 
+Use the same BigInt permission flags for first setup, reauthorization, startup checks, and `/permissions`. Serialize the invite mask as a decimal string. Never request Administrator. Check the bot’s effective server permissions and cached control, linked text, and forum host overrides. Keep the report in the control channel and local logs. An administrator must approve permission changes in Discord.
+
+Manage Roles supports private voice room overrides. Move Members enables automatic moves only. Keep group mentions disabled by default on the client and allow them only for explicit bridge metadata or configured thread targets. [Discord permissions](https://docs.discord.com/developers/topics/permissions) and [forum creation](https://docs.discord.com/developers/resources/channel#start-thread-in-forum-or-media-channel) define the required flags.
+
 Command changes must consider whether they reveal stored data, change routing, delete remote resources, expose files, restart the process, or update binaries. Destructive operations require explicit options/confirmation and clear user-facing scope.
 
 ## Public statements

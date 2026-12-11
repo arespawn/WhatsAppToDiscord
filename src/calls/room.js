@@ -1,12 +1,7 @@
 import { ChannelType, PermissionFlagsBits as P } from "discord.js";
+import { voiceAccess } from "../discordPermissions.js";
 import sqliteStore from "../persistence/sqliteStore.js";
 
-const voiceAccess = [P.ViewChannel, P.Connect, P.Speak, P.UseVAD];
-export const requiredPermissions = [
-	...voiceAccess,
-	P.ManageChannels,
-	P.ManageRoles,
-];
 export const canRead = (target, member) =>
 	Boolean(
 		member &&

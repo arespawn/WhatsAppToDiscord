@@ -13,7 +13,6 @@ import {
 	createDiscordRestOptions,
 } from "./clientFactories.js";
 import {
-	DISCORD_BOT_PERMISSIONS,
 	NEWSLETTER_ACK_WAIT_WITH_SERVER_ID_MS,
 	NEWSLETTER_ACK_WAIT_WITHOUT_SERVER_ID_MS,
 	NEWSLETTER_SERVER_ID_WAIT_POLL_MS,
@@ -23,6 +22,7 @@ import {
 	oneWayAllowsDiscordToWhatsApp,
 	oneWayAllowsWhatsAppToDiscord,
 } from "./contracts.js";
+import { buildInviteLink, permissionReport } from "./discordPermissions.js";
 import { ExpiringCache } from "./internal/expiringCache.js";
 import {
 	decodeNewsletterMetadata,
@@ -91,6 +91,8 @@ const ThreadBridgeChannelTypes = [
 const ForumChannelTypes = [ChannelType.GuildForum];
 const client = createDiscordClient({
 	rest: createDiscordRestOptions(),
+	// Only explicit bridge metadata or configured notifications may ping groups.
+	allowedMentions: { parse: ["users"] },
 	intents: [
 		GatewayIntentBits.Guilds,
 		GatewayIntentBits.GuildVoiceStates,
@@ -2385,6 +2387,27 @@ const updateContactAvatar = async (ctx, reset = false) => {
 
 const commandHandlers = {
 	...callCommands,
+	permissions: {
+		description: "Check the bot’s server and channel permissions.",
+		async execute(ctx) {
+			const i = ctx.interaction;
+			if (
+				!ctx.isControlChannel ||
+				i.guildId !== state.settings.GuildID ||
+				!i.memberPermissions?.has(discordJs.PermissionFlagsBits.Administrator)
+			) {
+				return ctx.reply(
+					"Only administrators can check permissions in the control channel.",
+				);
+			}
+			return ctx.reply({
+				content:
+					permissionReport(i.guild, state.settings, state.chats) ||
+					"WA2DC has the permissions it needs. No overrides are blocking the checked channels.",
+				allowedMentions: { parse: [] },
+			});
+		},
+	},
 	setavatar: {
 		description: "Set a WhatsApp contact's avatar in Discord.",
 		options: [
@@ -5852,11 +5875,6 @@ export const slashCommands = Object.entries(commandHandlers)
 		options: def.options || [],
 	}));
 
-const buildInviteLink = () =>
-	client?.user?.id
-		? `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=${DISCORD_BOT_PERMISSIONS}`
-		: null;
-
 const registerSlashCommands = async () => {
 	try {
 		const guild = await utils.discord.getGuild();
@@ -5871,7 +5889,7 @@ const registerSlashCommands = async () => {
 			err?.code === 50001 || /Missing Access/i.test(err?.message || "");
 		if (missingAccess && !slashRegisterWarned) {
 			slashRegisterWarned = true;
-			const link = buildInviteLink();
+			const link = buildInviteLink(client.user?.id, state.settings.GuildID);
 			const warning = link
 				? `Slash commands could not be registered (missing applications.commands scope). Re-invite the bot with this link:\n${link}`
 				: "Slash commands could not be registered (missing applications.commands scope). Re-invite the bot with both bot and applications.commands scopes.";

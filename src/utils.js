@@ -31,6 +31,7 @@ import {
 	createDiscordRestOptions,
 	createDiscordWebhookClient,
 } from "./clientFactories.js";
+import { warnMissingPermissions } from "./discordPermissions.js";
 import { getImageSharp } from "./imageLibs.js";
 import { readStreamToBuffer } from "./internal/attachmentBuffer.js";
 import { createWhatsAppAudioToDiscordFileNormalizer } from "./internal/whatsappAudioToDiscordNormalization.js";
@@ -3660,6 +3661,14 @@ const discord = {
 		const guild = await this.getGuild();
 		await guild.channels.fetch();
 
+		// Check the populated cache before any edits that require Manage Channels.
+		await warnMissingPermissions(
+			guild,
+			state.settings,
+			state.chats,
+			state.logger,
+		);
+
 		const categoryExists = await guild.channels
 			.fetch(state.settings.Categories?.[0])
 			.catch(() => null);
@@ -3682,22 +3691,34 @@ const discord = {
 			).id;
 		}
 
-		await (await guild.channels.fetch(state.settings.ControlChannelID)).edit({
-			position: 0,
-			parent: state.settings.Categories[0],
-		});
+		const control = await guild.channels.fetch(state.settings.ControlChannelID);
+		if (
+			control
+				.permissionsFor(guild.members.me)
+				?.has(discordJs.PermissionFlagsBits.ManageChannels)
+		) {
+			await control.edit({
+				position: 0,
+				parent: state.settings.Categories[0],
+			});
+		}
+		// A temporary permission loss must not erase a saved bridge link.
+		const isDeleted = async (id) => {
+			if (!id) return true;
+			try {
+				return !(await guild.channels.fetch(id));
+			} catch (error) {
+				return error.code === 10003;
+			}
+		};
 		for (const [jid, chatLink] of Object.entries(state.chats)) {
 			const hostChannelId = getChatHostChannelId(chatLink);
 			const targetChannelId = getChatTargetChannelId(chatLink);
-			const [hostChannel, targetChannel] = await Promise.all([
-				hostChannelId
-					? guild.channels.fetch(hostChannelId).catch(() => null)
-					: Promise.resolve(null),
-				targetChannelId
-					? guild.channels.fetch(targetChannelId).catch(() => null)
-					: Promise.resolve(null),
+			const deleted = await Promise.all([
+				isDeleted(hostChannelId),
+				isDeleted(targetChannelId),
 			]);
-			if (!hostChannel || !targetChannel) {
+			if (deleted.some(Boolean)) {
 				delete state.chats[jid];
 			}
 		}
@@ -3717,9 +3738,12 @@ const discord = {
 				state.settings.Categories.includes(channel.parentId) &&
 				!this.channelIdToJid(channel.id) &&
 				!this.hostChannelIdToJids(channel.id).length &&
-				!this.isManagedThreadHostChannel(channel)
+				!this.isManagedThreadHostChannel(channel) &&
+				channel
+					.permissionsFor(guild.members.me)
+					?.has(discordJs.PermissionFlagsBits.ManageChannels)
 			) {
-				channel.edit({ parent: null });
+				await channel.edit({ parent: null });
 			}
 		}
 	},

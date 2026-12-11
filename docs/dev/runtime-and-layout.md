@@ -41,7 +41,8 @@ Runtime and configuration:
 - `src/index.js`: worker bootstrap, autosave, crash reports, and platform lifecycle
 - `src/runtimeEnvironment.js`: `.env` path and loading semantics
 - `src/tlsTrust.js` / `src/loadTlsTrust.js`: startup certificate distrust policy; `src/tlsTrustCheck.js` provides the opt-in anonymous TLS diagnostic
-- `src/contracts.js`: settings defaults/normalization, one-way modes, browser-profile values, Discord permissions, and newsletter timing constants
+- `src/contracts.js`: settings defaults/normalization, one-way modes, browser-profile values, and newsletter timing constants
+- `src/discordPermissions.js` owns the Discord invite, bot permissions, and access checks.
 - `src/state.js`: mutable in-memory runtime state
 
 Persistence and routing:

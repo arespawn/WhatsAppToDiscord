@@ -5,6 +5,7 @@ import discordJs from "discord.js";
 import { normalizeChatLinks } from "./chatLinks.js";
 import { createDiscordClient } from "./clientFactories.js";
 import { normalizeSettings } from "./contracts.js";
+import { buildInviteLink } from "./discordPermissions.js";
 import {
 	createRecentMessageMap,
 	getRecentMessageMapStats,
@@ -326,7 +327,7 @@ const setup = {
 			});
 			client.once("ready", () => {
 				state.logger?.info(
-					`Invite the bot using the following link: https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=536879120`,
+					`Invite the bot using the following link: ${buildInviteLink(client.user.id)}`,
 				);
 			});
 			client.once("guildCreate", async (guild) => {

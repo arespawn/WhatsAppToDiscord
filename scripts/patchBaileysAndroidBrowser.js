@@ -31,8 +31,7 @@ const noDisabledHistoryBufferBefore = `        syncState = SyncState.AwaitingIni
             syncState = SyncState.Online;
             setTimeout(() => ev.flush(), 0);
             return;
-        }
-        logger.info('History sync is enabled, awaiting notification with a 20s timeout.');`;
+        }`;
 
 const noDisabledHistoryBufferAfter = `        syncState = SyncState.AwaitingInitialSync;
         const willSyncHistory = shouldSyncHistoryMessage(proto.Message.HistorySyncNotification.create({
@@ -45,8 +44,7 @@ const noDisabledHistoryBufferAfter = `        syncState = SyncState.AwaitingInit
             return;
         }
         logger.info('Connection is now AwaitingInitialSync, buffering events');
-        ev.buffer();
-        logger.info('History sync is enabled, awaiting notification with a 20s timeout.');`;
+        ev.buffer();`;
 
 const ownLidMigrationBefore = `                    const myPN = authState.creds.me.id;
                     // Store our own LID-PN mapping
@@ -245,39 +243,24 @@ const preserveDeliveredReceiptWhileUnavailableAfter = `                        e
                             // but inbound messages should still acknowledge delivery to the sender.
                         }`;
 
-const skipIncompleteLinkCodePairingBefore = `            case 'link_code_companion_reg':
-                const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');
-                const ref = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'));
+// Baileys filters out earlier stages. A primary_hello can still lack key material.
+const skipIncompleteLinkCodePairingBefore = `                const ref = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'));
                 const primaryIdentityPublicKey = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'primary_identity_pub'));
                 const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_wrapped_primary_ephemeral_pub'));`;
 
-const skipIncompleteLinkCodePairingAfter = `            case 'link_code_companion_reg':
-                const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');
-                const requiredPairingBuffers = {
-                    link_code_pairing_ref: getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'),
-                    primary_identity_pub: getBinaryNodeChildBuffer(linkCodeCompanionReg, 'primary_identity_pub'),
-                    link_code_pairing_wrapped_primary_ephemeral_pub: getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_wrapped_primary_ephemeral_pub')
-                };
-                const missingFields = Object.entries(requiredPairingBuffers)
-                    .filter(([, value]) => value === undefined)
-                    .map(([field]) => field);
-                if (missingFields.length > 0) {
-                    const childTags = Array.isArray(linkCodeCompanionReg?.content)
-                        ? linkCodeCompanionReg.content.map(child => child.tag)
-                        : [];
-                    logger.warn({
-                        missingFields,
-                        stage: linkCodeCompanionReg?.attrs?.stage ?? null,
-                        childTags
-                    }, 'skipping incomplete link code companion registration notification');
+const skipIncompleteLinkCodePairingAfter = `                const pairingRef = getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref');
+                const identityKey = getBinaryNodeChildBuffer(linkCodeCompanionReg, 'primary_identity_pub');
+                const wrappedKey = getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_wrapped_primary_ephemeral_pub');
+                if (pairingRef === undefined || identityKey === undefined || wrappedKey === undefined) {
+                    logger.warn('skipping incomplete link code companion registration notification');
                     break;
                 }
-                const ref = toRequiredBuffer(requiredPairingBuffers.link_code_pairing_ref);
-                const primaryIdentityPublicKey = toRequiredBuffer(requiredPairingBuffers.primary_identity_pub);
-                const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(requiredPairingBuffers.link_code_pairing_wrapped_primary_ephemeral_pub);`;
+                const ref = toRequiredBuffer(pairingRef);
+                const primaryIdentityPublicKey = toRequiredBuffer(identityKey);
+                const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(wrappedKey);`;
 
 const replacements = [
-	// 7.2.1 now requests and preserves newsletter thumbnails itself.
+	// Baileys requests and preserves newsletter thumbnails itself.
 	// Keep the extra transcode hint for newsletter videos.
 	{
 		file: "lib/Utils/messages-media.js",
@@ -291,24 +274,6 @@ const replacements = [
 		before: "return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(",
 		after:
 			"return hostname !== PLACEHOLDER_MEDIA_HOST && hostname !== 'web.whatsapp.net' && hostname.endsWith(",
-	},
-	{
-		file: "lib/Socket/chats.js",
-		marker:
-			"History sync is enabled, awaiting notification with a 20s timeout.",
-		before:
-			"        // On reconnection (accountSyncCounter > 0), the server does not push\n" +
-			"        // history sync notifications — the device already has its data.\n" +
-			"        // Skip the 20s wait and go online immediately.\n" +
-			"        if (authState.creds.accountSyncCounter > 0) {\n" +
-			"            logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.');\n" +
-			"            syncState = SyncState.Online;\n" +
-			"            setTimeout(() => ev.flush(), 0);\n" +
-			"            return;\n" +
-			"        }\n" +
-			"        logger.info('First connection, awaiting history sync notification with a 20s timeout.');",
-		after:
-			"        logger.info('History sync is enabled, awaiting notification with a 20s timeout.');",
 	},
 	{
 		file: "lib/Socket/socket.js",
@@ -402,9 +367,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.2.1") {
+	if (packageJson.version !== "7.2.2") {
 		throw new Error(
-			`Baileys compatibility patch expects 7.2.1, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.2.2, found ${packageJson.version}`,
 		);
 	}
 

@@ -34,7 +34,12 @@ function member(id) {
 	};
 }
 function setup(t) {
-	const previous = { settings: state.settings, chats: state.chats };
+	const previous = {
+		settings: state.settings,
+		chats: state.chats,
+		contacts: state.contacts,
+	};
+	state.contacts = {};
 	state.settings = {
 		...state.settings,
 		GuildID: "10",
@@ -71,6 +76,7 @@ function setup(t) {
 	});
 	const offer = {
 		id: "call-1",
+		from: "123:2@s.whatsapp.net",
 		caller: jid,
 		isVideo: true,
 		accept: t.mock.fn(async () => call),
@@ -224,6 +230,161 @@ test("one-way and whitelist restrictions prevent calling, and a thread cannot be
 		/no longer/,
 	);
 	assert.equal(offer.accept.mock.callCount(), 0);
+});
+
+test("the VoIP host cannot learn caller aliases or migrate Signal sessions", async (t) => {
+	const { bridge } = setup(t);
+	const { voip } = bridge.media;
+	await bridge.detach();
+	const { CallManager } = loadVoiceRuntime().voip;
+	const lid = "456@lid";
+	const lidMapping = {
+		getPNForLID: async () => jid,
+		getLIDForPN: async () => lid,
+		storeLIDPNMappings: t.mock.fn(),
+	};
+	const migrateSession = t.mock.fn();
+	const socket = {
+		ev: new EventEmitter(),
+		setCallStanzaHandler() {},
+		signalRepository: { lidMapping, migrateSession },
+	};
+	// Use the pinned manager's engine test hook to exercise the real host offline.
+	let host;
+	voip.createCallManager = (sock, options) =>
+		new CallManager(sock, options, (adapter) => {
+			host = adapter;
+			return { disconnect() {} };
+		});
+	bridge.attach(socket);
+	await bridge.manager.ready;
+	await host.learnIdentity(lid, "999@s.whatsapp.net", false, false);
+	assert.equal(lidMapping.storeLIDPNMappings.mock.callCount(), 0);
+	assert.equal(migrateSession.mock.callCount(), 0);
+	assert.equal(socket.signalRepository.lidMapping, lidMapping);
+	assert.equal(socket.signalRepository.migrateSession, migrateSession);
+	assert.equal(await host.namespaceAlias(lid), jid);
+	assert.equal(await host.resolvePeer(jid), lid);
+});
+
+test("caller claims cannot grant access, move a chat or trigger a missed reply", async (t) => {
+	const { bridge, manager, offer, events } = setup(t);
+	const lid = "456@lid";
+	state.chats[lid] = { channelId: "other" };
+	state.contacts[lid] = "Existing contact";
+	state.settings.Whitelist = [jid];
+	state.settings.Calls.reply = "text";
+	const chats = structuredClone(state.chats);
+	const contacts = structuredClone(state.contacts);
+	const migrate = t.mock.method(utils.whatsapp, "migrateLegacyJid");
+	for (const from of [
+		"456:1@lid",
+		"789@s.whatsapp.net",
+		"12a3@lid",
+		"123@s.whatsapp.net@lid",
+		"123@g.us",
+		undefined,
+	]) {
+		const incoming = bridge.incoming(
+			{ ...offer, from, caller: lid, callerPn: jid },
+			manager,
+		);
+		manager.emit("missed", offer.id, "remote");
+		await incoming;
+	}
+	assert.equal(migrate.mock.callCount(), 0);
+	assert.deepEqual(state.chats, chats);
+	assert.deepEqual(state.contacts, contacts);
+	assert.deepEqual(state.settings.Whitelist, [jid]);
+	assert.equal(utils.discord.getOrCreateChannel.mock.callCount(), 0);
+	assert.equal(events.length, 0);
+	assert.equal(bridge.socket.sendMessage.mock.callCount(), 0);
+});
+
+test("an invalid sender cannot ring even with an unrestricted whitelist", async (t) => {
+	const { bridge, manager, offer } = setup(t);
+	state.settings.Whitelist = [];
+	for (const from of [
+		undefined,
+		"",
+		"@lid",
+		"12a3@s.whatsapp.net",
+		"123@g.us",
+		"123:bad@lid",
+		"123@lid@lid",
+	]) {
+		await bridge.incoming({ ...offer, from }, manager);
+	}
+	assert.equal(utils.discord.getOrCreateChannel.mock.callCount(), 0);
+});
+
+test("a known sender uses its linked chat and reply target despite conflicting caller details", async (t) => {
+	await db(t);
+	const { bridge, manager, offer } = setup(t);
+	const lid = "456@lid";
+	state.settings.Whitelist = [jid];
+	state.settings.Calls.reply = "text";
+	const getPNForLID = t.mock.fn(async () => "123:0@s.whatsapp.net");
+	bridge.socket.signalRepository = { lidMapping: { getPNForLID } };
+	await bridge.incoming(
+		{
+			...offer,
+			from: "456:3@lid",
+			caller: "999@lid",
+			callerPn: "321@s.whatsapp.net",
+		},
+		manager,
+	);
+	assert.deepEqual(getPNForLID.mock.calls[0].arguments, [lid]);
+	assert.equal(bridge.current.jid, jid);
+	assert.equal(bridge.current.alt, lid);
+	assert.equal(bridge.current.target.id, "30");
+	manager.emit("missed", offer.id, "remote");
+	const sent = bridge.socket.sendMessage.mock;
+	assert.equal(sent.callCount(), 1);
+	assert.equal(sent.calls[0].arguments[0], jid);
+	state.sentMessages.delete(sent.calls[0].arguments[2].messageId);
+});
+
+test("incoming calls use local phone lookups and preserve a linked LID chat", async (t) => {
+	const { bridge, manager, offer } = setup(t);
+	const lid = "456@lid";
+	state.chats = { [lid]: { channelId: "30" } };
+	state.settings.Whitelist = [lid];
+	const getLIDForPN = t.mock.fn(async () => "456:1@lid");
+	bridge.socket.signalRepository = { lidMapping: { getLIDForPN } };
+	await bridge.incoming(offer, manager);
+	assert.deepEqual(getLIDForPN.mock.calls[0].arguments, [
+		jid,
+		{ useUSync: false },
+	]);
+	assert.equal(bridge.current.jid, lid);
+	assert.equal(bridge.current.alt, jid);
+	assert.deepEqual(Object.keys(state.chats), [lid]);
+	assert.deepEqual(state.settings.Whitelist, [lid]);
+	state.settings.Whitelist = ["999@lid"];
+	assert.equal(bridge.valid(bridge.current), false);
+});
+
+test("a directly allowed LID still rings if its number is unavailable", async (t) => {
+	const { bridge, manager, offer } = setup(t);
+	const lid = "456@lid";
+	state.chats = { [lid]: { channelId: "30" } };
+	state.settings.Whitelist = [lid];
+	bridge.socket.signalRepository = {
+		lidMapping: {
+			getPNForLID: async () => {
+				throw new Error("lookup failed");
+			},
+		},
+	};
+	await bridge.incoming(
+		{ ...offer, from: "456:1@lid", caller: lid, callerPn: jid },
+		manager,
+	);
+	assert.equal(bridge.current.jid, lid);
+	assert.equal(bridge.current.alt, null);
+	assert.deepEqual(state.settings.Whitelist, [lid]);
 });
 
 test("config defaults are closed and changes require a control-channel administrator", async () => {
@@ -464,7 +625,12 @@ test("a second caller gets a missed reply without interrupting an existing sessi
 	const { bridge, manager, offer } = setup(t);
 	state.settings.Calls.reply = "text";
 	await bridge.incoming(offer, manager);
-	const second = { ...offer, id: "other", caller: "321@s.whatsapp.net" };
+	const second = {
+		...offer,
+		id: "other",
+		from: "321:2@s.whatsapp.net",
+		caller: "321@s.whatsapp.net",
+	};
 	state.chats[second.caller] = { channelId: "30" };
 	manager.ringing.set(second.id, second);
 	await bridge.incoming(second, manager);

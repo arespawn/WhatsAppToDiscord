@@ -38,8 +38,8 @@
 	},
 	"dependencies": {
 		"@discordjs/voice": "0.19.2",
-		"baileys": "7.2.1",
-		"baileys-voip": "0.1.1",
+		"baileys": "7.2.2",
+		"baileys-voip": "0.1.2",
 		"canvas": "^3.2.3",
 		"discord.js": "^14.25.1",
 		"jsdom": "^31.0.1",

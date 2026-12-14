@@ -105,7 +105,7 @@ Run `node --test tests/callRelay.test.js tests/calls.test.js` for the native loo
 
 For a relay change, check a loopback peer that advertises 3478 and responds only on 3480. Verify `remoteCandidates: 2`, `selectedPath: web` and encrypted data in both directions. Repeat with only 3478 responding, then with 3480 advertised and listening. Those cases should select `advertised`. The last case must have only one candidate. Do not send synthetic traffic to real WhatsApp relays.
 
-For beta.4, test the local macOS package before publishing. Use the existing linked session and a willing test partner.
+Before publishing changes to the call stack, test the local macOS package. Use the existing linked session and a willing test partner.
 
 1. Place an outgoing direct call from Discord. Answer an incoming direct call in Discord separately.
 2. Keep each connected for at least 60 seconds after answer. Confirm both people can repeat distinct phrases, pause and resume. Check `bridgeStarted` and the input and output counters in both directions. Relay packets alone do not prove audibility.
@@ -114,9 +114,11 @@ For beta.4, test the local macOS package before publishing. Use the existing lin
 
 ## Baileys compatibility
 
-The repository currently pins Baileys `7.2.1` and patches it during `postinstall`. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository pins `baileys@7.2.2` and `baileys-voip@0.1.2`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
+
+The [7.2.2 release](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.2.2) keeps 7.2.1 sessions compatible and improves retry limits, group albums, delivery to contacts when a linked device fails, and interrupted phone pairing. It also stops saving unverified caller aliases. Exercise [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
 
 The regression tests cover upstream behavior and the remaining postinstall patches. Baileys now handles QR refresh, pre-auth acks, newsletter routes and per-payload upload handles. Baileys also handles newsletter thumbnails. The patch retains the extra video transcode hint. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
 
@@ -125,8 +127,10 @@ Compatibility coverage includes the following.
 - newsletter image/video upload endpoints, thumbnail metadata, media attributes, and bounded retry-safe upload handles (upstream PRs [#2434](https://github.com/WhiskeySockets/Baileys/pull/2434) and [#2836](https://github.com/WhiskeySockets/Baileys/pull/2836))
 - direct-path download fallback for `web.whatsapp.net`, extending the upstream `a.whatsapp.net` placeholder check while preserving explicit host overrides and trusted WhatsApp media URLs
 - cancellation of unused media HTTP error bodies (upstream handles abort signals, stream teardown, and full-download integrity verification)
-- disabled-history startup buffering and receipt behavior while unavailable
-- pre-auth notification acknowledgements, incomplete link-code pairing notices, and companion registration QR refresh
+- immediate delivery on first connection and reconnect with recent history disabled, and delivery receipts while unavailable
+- pre-auth notification acknowledgements and companion registration QR refresh
+- phone pairing stages, where Baileys ignores other stages and the patch skips incomplete `primary_hello` notifications without logging keys
+- newsletter `live_updates` handled once by the bridge socket listener
 - acknowledgement-only handling for live and queued top-level statuses, using the single listener added in [upstream PR #2958](https://github.com/WhiskeySockets/Baileys/pull/2958)
 - LID migration probes
 - bounded tctoken indexing/pruning

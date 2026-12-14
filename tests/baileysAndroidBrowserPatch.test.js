@@ -4,7 +4,13 @@ import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { Browsers, downloadMediaMessage, proto } from "baileys";
+import {
+	Browsers,
+	downloadMediaMessage,
+	getBinaryNodeChild,
+	getBinaryNodeChildBuffer,
+	proto,
+} from "baileys";
 import { generateLoginNode } from "baileys/lib/Utils/validate-connection.js";
 
 import {
@@ -168,54 +174,64 @@ test("Baileys advertises the Windows hybrid subplatform for desktop history sync
 	);
 });
 
-test("Baileys waits for initial sync on reconnects", () => {
-	const chatsSource = fs.readFileSync(
-		"node_modules/baileys/lib/Socket/chats.js",
-		"utf8",
-	);
-
-	assert.match(
-		chatsSource,
-		/History sync is enabled, awaiting notification with a 20s timeout\./u,
-	);
-	assert.doesNotMatch(
-		chatsSource,
-		/Reconnection with existing sync data, skipping history sync wait/u,
-	);
-});
-
-test("Baileys skips startup buffering when history sync is disabled", () => {
-	const socketSource = fs.readFileSync(
+test("disabled history goes online immediately on first connection and reconnect", () => {
+	const socket = fs.readFileSync(
 		"node_modules/baileys/lib/Socket/socket.js",
 		"utf8",
 	);
-	const chatsSource = fs.readFileSync(
+	const chats = fs.readFileSync(
 		"node_modules/baileys/lib/Socket/chats.js",
 		"utf8",
 	);
-
-	assert.match(
-		socketSource,
-		/WA2DC skipped Baileys initial event buffer because recent history sync is disabled/u,
+	const startup = socket.slice(
+		socket.indexOf("const wa2dcSkipInitialBuffer"),
+		socket.indexOf("ev.emit('connection.update', { connection: 'connecting'"),
 	);
-	assert.match(socketSource, /const wa2dcSkipInitialBuffer/u);
-	assert.match(
-		socketSource,
-		/syncType: proto\.HistorySync\.HistorySyncType\.RECENT/u,
+	const start = chats.indexOf(
+		"ev.on('connection.update', ({ connection, receivedPendingNotifications })",
 	);
+	const close = "\n    });";
+	const end = chats.indexOf(close, start);
+	assert.ok(start >= 0 && end > start);
+	const handler = chats.slice(start, end + close.length);
+	assert.match(startup, /WA2DC skipped Baileys initial event buffer/u);
 	assert.match(
-		socketSource,
-		/if \(creds\.me\?\.id && !wa2dcSkipInitialBuffer\)/u,
-	);
-	assert.match(
-		chatsSource,
+		handler,
 		/WA2DC history sync disabled before Baileys event buffer/u,
 	);
-	assert.ok(
-		chatsSource.indexOf("const willSyncHistory") <
-			chatsSource.indexOf("ev.buffer();"),
+	assert.match(
+		handler,
+		/Reconnection with existing sync data, skipping history sync wait/u,
 	);
-	assert.doesNotMatch(chatsSource, /setTimeout\(\(\) => ev\.flush\(\), 0\)/u);
+
+	for (const accountSyncCounter of [0, 1]) {
+		const creds = { me: { id: "123@s.whatsapp.net" }, accountSyncCounter };
+		const shouldSyncHistoryMessage = ({ syncType }) => {
+			assert.equal(syncType, proto.HistorySync.HistorySyncType.RECENT);
+			return false;
+		};
+		const context = {
+			proto,
+			creds,
+			authState: { creds },
+			config: { shouldSyncHistoryMessage },
+			shouldSyncHistoryMessage,
+			SyncState: { Connecting: 0, AwaitingInitialSync: 1, Online: 2 },
+			syncState: 0,
+			historySyncStatus: {},
+			historySyncPausedTimeout: undefined,
+			clearTimeout,
+			setTimeout: () => assert.fail("unexpected wait or deferred flush"),
+			ev: {
+				on: (_name, callback) =>
+					callback({ receivedPendingNotifications: true }),
+				buffer: () => assert.fail("unexpected startup buffer"),
+			},
+			logger: { info() {} },
+		};
+		vm.runInNewContext(`${startup}\n${handler}`, context);
+		assert.equal(context.syncState, context.SyncState.Online);
+	}
 });
 
 test("Baileys logs summarized own LID migration probes", () => {
@@ -300,59 +316,56 @@ test("Baileys leaves newsletter live updates to the bridge socket listener", () 
 	);
 });
 
-test("Baileys skips incomplete link code pairing notifications safely", () => {
-	const messagesRecvSource = fs.readFileSync(
+test("phone pairing ignores other stages and skips only incomplete primary hellos", () => {
+	const source = fs.readFileSync(
 		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
-	const guardStart = messagesRecvSource.indexOf(
-		"const requiredPairingBuffers = {",
+	const start = source.indexOf("case 'link_code_companion_reg':");
+	const end = source.indexOf(
+		"const codePairingPublicKey = await decipherLinkPublicKey",
+		start,
 	);
-	const completePairingStart = messagesRecvSource.indexOf(
-		"const ref = toRequiredBuffer(requiredPairingBuffers.link_code_pairing_ref);",
-		guardStart,
+	assert.ok(start >= 0 && end > start);
+	const warnings = [];
+	const pair = vm.runInNewContext(
+		`(node) => {
+			switch ('link_code_companion_reg') {
+				${source.slice(start, end)}
+				return [ref, primaryIdentityPublicKey, primaryEphemeralPublicKeyWrapped];
+			}
+		}`,
+		{
+			getBinaryNodeChild,
+			getBinaryNodeChildBuffer,
+			toRequiredBuffer: (value) => Buffer.from(value),
+			logger: { warn: (...args) => warnings.push(args) },
+		},
 	);
-	const registeredIndex = messagesRecvSource.indexOf(
-		"authState.creds.registered = true;",
-		completePairingStart,
+	const fields = [
+		"link_code_pairing_ref",
+		"primary_identity_pub",
+		"link_code_pairing_wrapped_primary_ephemeral_pub",
+	].map((tag, i) => ({ tag, content: Buffer.from([i + 1]) }));
+	const notification = (stage, content) => ({
+		content: [{ tag: "link_code_companion_reg", attrs: { stage }, content }],
+	});
+	assert.equal(pair({ content: [] }), undefined);
+	assert.equal(pair(notification("companion_hello", fields)), undefined);
+	assert.equal(warnings.length, 0);
+	for (const missing of fields) {
+		const partial = fields.filter((field) => field !== missing);
+		assert.equal(pair(notification("primary_hello", partial)), undefined);
+	}
+	const complete = pair(notification("primary_hello", fields));
+	assert.deepEqual(
+		[...complete],
+		fields.map((field) => field.content),
 	);
-
-	assert.notEqual(guardStart, -1);
-	assert.ok(completePairingStart > guardStart);
-	assert.ok(registeredIndex > completePairingStart);
-
-	const guardSource = messagesRecvSource.slice(
-		guardStart,
-		completePairingStart,
+	assert.deepEqual(
+		warnings,
+		fields.map(() => [
+			"skipping incomplete link code companion registration notification",
+		]),
 	);
-	assert.match(guardSource, /link_code_pairing_ref/u);
-	assert.match(guardSource, /primary_identity_pub/u);
-	assert.match(guardSource, /link_code_pairing_wrapped_primary_ephemeral_pub/u);
-	assert.match(guardSource, /missingFields\.length > 0/u);
-	assert.match(guardSource, /break;/u);
-	assert.match(
-		guardSource,
-		/logger\.warn\(\{\s*missingFields,\s*stage: linkCodeCompanionReg\?\.attrs\?\.stage \?\? null,\s*childTags\s*\}/u,
-	);
-	assert.doesNotMatch(guardSource, /toRequiredBuffer/u);
-	assert.doesNotMatch(guardSource, /logger\.warn\(\{\s*node/u);
-	assert.doesNotMatch(guardSource, /node\.attrs/u);
-
-	const completePairingSource = messagesRecvSource.slice(
-		completePairingStart,
-		registeredIndex + "authState.creds.registered = true;".length,
-	);
-	assert.match(
-		completePairingSource,
-		/toRequiredBuffer\(requiredPairingBuffers\.link_code_pairing_ref\)/u,
-	);
-	assert.match(
-		completePairingSource,
-		/toRequiredBuffer\(requiredPairingBuffers\.primary_identity_pub\)/u,
-	);
-	assert.match(
-		completePairingSource,
-		/toRequiredBuffer\(requiredPairingBuffers\.link_code_pairing_wrapped_primary_ephemeral_pub\)/u,
-	);
-	assert.match(completePairingSource, /authState\.creds\.registered = true/u);
 });

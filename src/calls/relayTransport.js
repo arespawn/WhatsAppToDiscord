@@ -1,22 +1,10 @@
 import { isIP } from "node:net";
 import path from "node:path";
 
-// Some relays advertise one port but answer only on the WhatsApp Web port.
-// Backport WhiskeySockets/Baileys#3079 until the pinned dialer offers both.
-// Keep the original credentials, fingerprint and preferred candidate intact.
+// The upstream builder offers both ports. Keep the Web port for diagnostics.
 const webRelayPort = 3480;
 
-function includeWebRelay(answer, { ip, port }) {
-	if (port === webRelayPort || answer.match(/^a=candidate:/gm)?.length !== 1)
-		return answer;
-	const alternate = `a=candidate:3 1 udp 2122262782 ${ip} ${webRelayPort} typ host generation 0 network-cost 5`;
-	return answer.replace(
-		"a=end-of-candidates\r\n",
-		`${alternate}\r\na=end-of-candidates\r\n`,
-	);
-}
-
-// baileys-voip 0.1.1 exposes dialRelay, but its Node dialer hides every
+// baileys-voip exposes dialRelay, but its Node dialer hides every
 // setup transition until channel.onOpen. Reuse its answer builder, channel
 // settings and lifecycle from the same pinned runtime as the call manager.
 // See WhiskeySockets/Baileys packages/voip/src/relay/node.ts (MIT).
@@ -28,8 +16,7 @@ export function loadRelayTransport(runtime, native) {
 	);
 	return {
 		createPeer: (name, options) => new native.PeerConnection(name, options),
-		answer: (offer, endpoint) =>
-			includeWebRelay(buildRelayAnswerSdp(offer, endpoint), endpoint),
+		answer: buildRelayAnswerSdp,
 		openRelay,
 		label: RELAY_CHANNEL_LABEL,
 		options: { ...RELAY_CHANNEL_OPTIONS, unordered: true },
@@ -223,12 +210,23 @@ export async function checkRelayOffer(transport) {
 			channel.onClosed(() => {});
 			peer.onLocalDescription((offer) => {
 				try {
-					transport.answer(offer, {
+					const answer = transport.answer(offer, {
 						ip: "127.0.0.1",
 						port: 9000,
 						iceUfrag: "test",
 						icePwd: "offline-test-credentials",
 					});
+					const ports = answer
+						.split("\r\n")
+						.filter((line) => line.startsWith("a=candidate:"))
+						.map((line) => Number(line.split(" ")[5]));
+					if (
+						ports.length !== 2 ||
+						ports[0] !== 9000 ||
+						ports[1] !== webRelayPort
+					) {
+						return reject(new Error("Relay fallback missing or out of order"));
+					}
 					resolve();
 				} catch {
 					reject(new Error("Relay offer incompatible"));

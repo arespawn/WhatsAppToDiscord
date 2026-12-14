@@ -31,7 +31,7 @@ The official Docker entrypoint starts `src/index.js` directly and relies on the 
 - Preserve memory probes around socket creation, connection, genuine initial-buffer flushes, and LID migration. They diagnose packaged startup rollback/OOM failures.
 - Fresh sessions default to the Android browser profile for view-once behavior. Pairing-code flows may temporarily select a Chrome profile; changing the profile of a registered session can require clearing WhatsApp auth and pairing again.
 - Prefer `fetchLatestWaWebVersion()` for fresh pairing, falling back to `fetchLatestBaileysVersion()` only when the live lookup fails.
-- Keep the pinned-Baileys postinstall patch synchronized with its tests. It covers newsletter image/video upload metadata, obsolete Web/Desktop media-host fallback, the Android profile, disabled-history buffering, delivered receipts while unavailable, pre-auth/incomplete pairing notifications, companion registration QR refresh, LID migration probes, and bounded tctoken pruning.
+- Keep the Baileys install patches and [compatibility tests](testing-and-release.md#baileys-compatibility) in sync. WA2DC skips both startup buffers when recent history is disabled. Leave the upstream reconnect timing intact for sockets that request history.
 
 ## Module ownership
 

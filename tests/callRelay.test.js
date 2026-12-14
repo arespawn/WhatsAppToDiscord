@@ -25,22 +25,27 @@ test("use both relay ports on the same host without changing the pinned security
 			const target = { ...endpoint, ip, port };
 			const base = buildRelayAnswerSdp(offer, target);
 			const answer = transport.answer(offer, target);
+			assert.equal(answer, base);
+			assert.ok(
+				answer.includes(
+					"a=fingerprint:sha-256 F9:CA:0C:98:A3:CC:71:D6:42:CE:5A:E2:53:D2:15:20:D3:1B:BA:D8:57:A4:F0:AF:BE:0B:FB:F3:6B:0C:A0:68\r\n",
+				),
+			);
+			assert.ok(answer.includes("a=ice-ufrag:private-name\r\n"));
+			assert.ok(answer.includes("a=ice-pwd:private-password\r\n"));
+			assert.ok(answer.includes("a=sctp-port:5000\r\n"));
 			const candidates = answer
 				.split("\r\n")
 				.filter((line) => line.startsWith("a=candidate:"));
 			assert.equal(candidates.length, port === 3480 ? 1 : 2);
 			assert.ok(candidates[0].includes(` ${ip} ${port} typ host`));
-			if (port === 3480) {
-				assert.equal(answer, base);
-				continue;
-			}
+			if (port === 3480) continue;
 			const [first, second] = candidates.map((line) => line.split(" "));
 			assert.notEqual(first[0], second[0]);
 			assert.ok(Number(first[3]) > Number(second[3]));
 			assert.deepEqual(second.slice(1, 3), ["1", "udp"]);
 			assert.deepEqual(second.slice(4, 8), [ip, "3480", "typ", "host"]);
 			assert.ok(answer.endsWith(`${candidates[1]}\r\na=end-of-candidates\r\n`));
-			assert.equal(answer.replace(`${candidates[1]}\r\n`, ""), base);
 		}
 	}
 	assert.throws(() =>
@@ -244,6 +249,17 @@ test("native module creates an offline offer through the same runtime as the cal
 		createRequire(import.meta.url)("node-datachannel").PeerConnection,
 	);
 	await checkRelayOffer(transport);
+});
+
+test("offline smoke detects a runtime missing the alternate relay port", async () => {
+	await assert.rejects(
+		checkRelayOffer({
+			...transport,
+			answer: () =>
+				"a=candidate:2 1 udp 2122262783 127.0.0.1 9000 typ host\r\n",
+		}),
+		/Relay fallback missing/,
+	);
 });
 
 // Substitute a second local peer for the remote answer. Both sides retain

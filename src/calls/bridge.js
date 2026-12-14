@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { jidNormalizedUser } from "baileys";
 import { PermissionFlagsBits as P } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
 import state from "../state.js";
@@ -33,6 +34,50 @@ const eligible = () =>
 	(config().enabled || config().receptionist || config().reply !== "off");
 const allowed = (jid, alt) =>
 	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
+
+// Validate before normalization so malformed IDs cannot become allowed users.
+const directUser = (value) =>
+	typeof value === "string" &&
+	/^\d+(?:_\d+)?(?::\d+)?@(?:s\.whatsapp\.net|lid)$/u.test(value)
+		? jidNormalizedUser(value)
+		: null;
+
+// baileys-voip's learnIdentity can write an offer's claims before "incoming".
+// Suppress both writes only for the call manager. Normal Baileys sync and
+// encryption keep the original repository and its session lifecycle.
+function callManagerSocket(socket) {
+	const repository = socket.signalRepository;
+	const view = Object.create(socket);
+	view.signalRepository = {
+		...repository,
+		lidMapping: {
+			getPNForLID: (...args) => repository.lidMapping.getPNForLID(...args),
+			getLIDForPN: (...args) => repository.lidMapping.getLIDForPN(...args),
+			async storeLIDPNMappings() {},
+		},
+		async migrateSession() {},
+	};
+	return view;
+}
+
+// Only use a local mapping on the receiving socket, never caller or callerPn.
+async function knownCallerAlias(socket, sender) {
+	const store = socket.signalRepository?.lidMapping;
+	try {
+		if (utils.whatsapp.isLidJid(sender)) {
+			const phone = directUser(await store?.getPNForLID?.(sender));
+			return utils.whatsapp.isPhoneJid(phone) ? phone : null;
+		}
+		const lid = directUser(
+			await store?.getLIDForPN?.(sender, { useUSync: false }),
+		);
+		return utils.whatsapp.isLidJid(lid) ? lid : null;
+	} catch {
+		// The sender can still be eligible in its own right.
+		return null;
+	}
+}
+
 let nextSequence = 0;
 const sessionFor = (jid, target, offer = null) => ({
 	sequence: ++nextSequence,
@@ -73,7 +118,7 @@ export class CallBridge {
 		try {
 			this.media = this.runtime();
 			const { voip } = this.media;
-			const manager = voip.createCallManager(socket, {
+			const manager = voip.createCallManager(callManagerSocket(socket), {
 				dialRelay: createRelayDialer(voip, this, socket, this.media.transport),
 			});
 			this.engineIssue = null;
@@ -192,12 +237,11 @@ export class CallBridge {
 		}
 	}
 	async resolveOffer(offer, manager, pending) {
-		const [primary, alternate] = await utils.whatsapp.hydrateJidPair(
-			offer.caller,
-			offer.callerPn,
-		);
-		const jid = utils.whatsapp.resolveKnownJid(primary, alternate);
-		const alt = jid === primary ? alternate : primary;
+		const sender = directUser(offer.from);
+		if (!sender) return;
+		const alias = await knownCallerAlias(this.socket, sender);
+		const jid = utils.whatsapp.resolveKnownJid(sender, alias);
+		const alt = jid === sender ? alias : sender;
 		if (!allowed(jid, alt) || !eligible() || this.manager !== manager) return;
 		await utils.discord.getOrCreateChannel(jid);
 		const target = await utils.discord.getChannel(

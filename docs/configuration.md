@@ -97,6 +97,8 @@ In the 2.7 beta, a server administrator can run these commands in the control ch
 
 Only bidirectional, whitelisted direct chats are eligible. One call can run at a time. Use **Answer** or `/call` in the linked chat. If you are outside voice, click the private room link and join before the offer expires. **Decline** asks for confirmation because it stops ringing on all WhatsApp devices. Video offers can be answered with audio only.
 
+For incoming calls, WA2DC checks the sender’s WhatsApp ID and any phone number already linked to it. A number reported by the call alone cannot grant access or move a chat. If you have a whitelist and WA2DC cannot match a caller to a listed number, the caller’s WhatsApp ID must itself be allowed. The same check applies to voicemail and missed-call replies.
+
 Anyone who can view and read the linked channel or forum thread can click **Join call** and talk to the WhatsApp contact. The bot grants access individually. Discord administrators can bypass channel permissions. If someone enters outside this flow the bridge stops. When the controller leaves, the longest-connected eligible member takes over. Without a successor the call ends. Use **Hang up** or `/hangup` in the linked conversation to end it for everyone.
 
 Voice reception depends on Discord behavior that can change. Test both directions in a private chat before relying on it. Group calls retain normal notifications. With all three call features disabled, direct calls do too.

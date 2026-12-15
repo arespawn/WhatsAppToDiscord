@@ -367,9 +367,9 @@ const main = async () => {
 	const packageJson = JSON.parse(
 		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.2.2") {
+	if (packageJson.version !== "7.2.3") {
 		throw new Error(
-			`Baileys compatibility patch expects 7.2.2, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.2.3, found ${packageJson.version}`,
 		);
 	}
 

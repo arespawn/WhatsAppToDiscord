@@ -359,39 +359,17 @@ const resolvePendingNewsletterSend = ({
 		typeof entry?.timestamp === "number" &&
 		now - entry.timestamp <= NEWSLETTER_PENDING_SEND_FALLBACK_WINDOW_MS;
 
-	const findMatch = (predicate) =>
-		queue.findIndex((entry) => {
-			if (!entry || typeof entry !== "object") return false;
-			return predicate(entry);
-		});
-
-	let index = -1;
-	if (incomingShape.type && incomingShape.text) {
-		index = findMatch(
-			(entry) =>
-				entry.type === incomingShape.type && entry.text === incomingShape.text,
-		);
-	}
-	if (index < 0 && incomingShape.type) {
-		index = findMatch(
-			(entry) =>
-				entry.type === incomingShape.type && withinFallbackWindow(entry),
-		);
-	}
-	if (index < 0 && incomingShape.text) {
-		index = findMatch(
-			(entry) =>
-				entry.text === incomingShape.text && withinFallbackWindow(entry),
-		);
-	}
-	if (index < 0) {
-		index = findMatch((entry) => withinFallbackWindow(entry));
-	}
-
-	if (index < 0) {
-		return null;
-	}
-	const [matched] = queue.splice(index, 1);
+	// Only correlate an unambiguous update. Multiple uploads can be pending
+	// at once, and acknowledgements may arrive in a different order.
+	const candidates = queue.filter((entry) => {
+		if (entry.outboundId === normalizedServerId) return false;
+		if (incomingShape.type && entry.type !== incomingShape.type) return false;
+		if (incomingShape.text) return entry.text === incomingShape.text;
+		return withinFallbackWindow(entry);
+	});
+	if (candidates.length !== 1) return null;
+	const [matched] = candidates;
+	queue.splice(queue.indexOf(matched), 1);
 	if (queue.length) {
 		newsletterPendingSends.set(normalizedJid, queue);
 	} else {
@@ -499,6 +477,10 @@ const noteNewsletterAckError = ({ messageId, jid, errorCode }) => {
 		errorCode: normalizedError,
 		jid: normalizedJid || null,
 		timestamp: Date.now(),
+	});
+	clearPendingNewsletterSends({
+		jid: normalizedJid,
+		outboundId: normalizedMessageId,
 	});
 	resolveNewsletterAckWaiters(normalizedMessageId, normalizedError);
 	scheduleNewsletterPrune();
@@ -662,6 +644,7 @@ export {
 	noteNewsletterMessageDebug,
 	notePendingNewsletterSend,
 	resetNewsletterBridgeState,
+	resolveNewsletterAckWaiters,
 	resolveNewsletterServerIdForDiscordMessage,
 	resolvePendingNewsletterSend,
 	waitForNewsletterAckError,

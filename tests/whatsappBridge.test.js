@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { proto, WAMessageStatus } from "baileys";
+import {
+	generateWAMessage,
+	makeEventBuffer,
+	proto,
+	WAMessageStatus,
+} from "baileys";
 
 import {
 	resetClientFactoryOverrides,
@@ -14,8 +19,8 @@ import {
 } from "../src/imageLibs.js";
 import messageStore from "../src/messageStore.js";
 import {
+	getNewsletterMessageDebug,
 	getPendingNewsletterSend,
-	noteNewsletterAckError,
 	resetNewsletterBridgeState,
 } from "../src/newsletterBridge.js";
 import state from "../src/state.js";
@@ -77,7 +82,15 @@ const setupWhatsAppHarness = async ({
 	const originalWhatsappUtils = utils.whatsapp;
 
 	try {
-		state.logger = { info() {}, error() {}, warn() {}, debug() {} };
+		state.logger = {
+			info() {},
+			error() {},
+			warn() {},
+			debug() {},
+			child() {
+				return this;
+			},
+		};
 		state.settings.oneWay = oneWay;
 		state.settings.NewsletterMediaUrlFallback = false;
 		state.lastMessages = {};
@@ -293,6 +306,38 @@ test("Baileys retrieves only direction-matched messages from the requested chat 
 		null,
 	);
 });
+
+const react = (harness, jid, id, emoji = "🔥", removed = false, notices = []) =>
+	harness.fakeClient.ev.listeners("discordReaction")[0]({
+		jid,
+		removed,
+		reaction: {
+			emoji: { name: emoji },
+			message: {
+				id,
+				author: { username: "You" },
+				channel: { send: async (value) => notices.push(value) },
+			},
+		},
+	});
+
+const post = (harness, jid, id, content, reference) =>
+	harness.fakeClient.ev.listeners("discordMessage")[0]({
+		jid,
+		message: {
+			id,
+			content,
+			cleanContent: content,
+			reference,
+			author: { username: "Sender" },
+			member: { displayName: "Sender" },
+			channel: { send: async () => {} },
+			attachments: new Map(),
+			stickers: new Map(),
+			embeds: [],
+			mentions: { users: new Map(), members: new Map(), roles: new Map() },
+		},
+	});
 
 test("WhatsApp message emits Discord event", async () => {
 	const harness = await setupWhatsAppHarness();
@@ -547,7 +592,8 @@ test("WhatsApp newsletter reactions are mirrored through newsletter.reaction eve
 test("WhatsApp newsletter reaction echo suppression uses server_id", async () => {
 	const harness = await setupWhatsAppHarness();
 	try {
-		state.sentReactions.add("newsletter-server-id");
+		state.lastMessages["dc-echo"] = "newsletter-server-id";
+		await react(harness, "120363123456789@newsletter", "dc-echo");
 
 		harness.fakeClient.ev.emit("newsletter.reaction", {
 			id: "120363123456789@newsletter",
@@ -561,7 +607,7 @@ test("WhatsApp newsletter reaction echo suppression uses server_id", async () =>
 		await delay(0);
 
 		assert.equal(harness.forwarded.reactions.length, 0);
-		assert.equal(state.sentReactions.has("newsletter-server-id"), false);
+		assert.equal(harness.fakeClient.newsletterReactionCalls.length, 1);
 	} finally {
 		harness.cleanup();
 	}
@@ -683,7 +729,12 @@ test("Discord reactions in newsletter chats use newsletter-specific API", async 
 		);
 		assert.equal(harness.fakeClient.newsletterReactionCalls[0]?.reaction, "🔥");
 		assert.equal(harness.fakeClient.sendCalls.length, 0);
-		assert.equal(state.sentReactions.has("newsletter-server-id-1"), true);
+		harness.fakeClient.ev.emit("newsletter.reaction", {
+			id: "1203630@newsletter",
+			server_id: "newsletter-server-id-1",
+			reaction: { code: "🔥" },
+		});
+		assert.deepEqual(harness.forwarded.reactions, []);
 
 		harness.fakeClient.ev.emit("discordReaction", {
 			jid: "1203630@newsletter",
@@ -1217,7 +1268,15 @@ test("Newsletter live_updates reaction echo suppression uses server_id", async (
 		formatJid: (jid) => (typeof jid === "string" ? jid.trim() : jid),
 	});
 	try {
-		state.sentReactions.add("133");
+		state.lastMessages["dc-live-echo"] = "133";
+		await react(harness, "1203630@newsletter", "dc-live-echo", "👍");
+		for (const id of ["1203630@newsletter", "1234@newsletter"]) {
+			harness.fakeClient.ev.emit("newsletter.reaction", {
+				id,
+				server_id: "133",
+				reaction: { code: "👍" },
+			});
+		}
 		const nowTs = String(Math.floor(Date.now() / 1000));
 		harness.fakeClient.ws.emit("CB:notification,type:newsletter", {
 			tag: "notification",
@@ -1260,8 +1319,10 @@ test("Newsletter live_updates reaction echo suppression uses server_id", async (
 		});
 		await delay(0);
 
-		assert.equal(harness.forwarded.reactions.length, 0);
-		assert.equal(state.sentReactions.has("133"), false);
+		assert.deepEqual(
+			harness.forwarded.reactions.map((event) => event.jid),
+			["1234@newsletter"],
+		);
 	} finally {
 		harness.cleanup();
 	}
@@ -2251,7 +2312,10 @@ test("Unsupported Discord AVIF attachments are normalized before WhatsApp send",
 	try {
 		const sharpMod = await import("sharp");
 		const sharp = sharpMod?.default || sharpMod;
-		if (!sharp.format?.avif?.output?.buffer) {
+		if (
+			!sharp.format?.avif?.output?.buffer &&
+			!sharp.format?.heif?.output?.alias?.includes("avif")
+		) {
 			t.skip("sharp build does not support AVIF output");
 			return;
 		}
@@ -3068,6 +3132,13 @@ test("Newsletter image attachments upload as media by default", async () => {
 test("Newsletter photos publish in order before the first acknowledgment window ends", async () => {
 	const harness = await setupWhatsAppHarness({ oneWay: "bidirectional" });
 	try {
+		// Neither upload has received a server ID yet.
+		const send = harness.fakeClient.sendMessage.bind(harness.fakeClient);
+		harness.fakeClient.sendMessage = async (...args) => {
+			const sent = await send(...args);
+			delete sent.key.server_id;
+			return sent;
+		};
 		utils.whatsapp.createDocumentContent = (file) =>
 			file.contentType.startsWith("image/")
 				? { image: { url: file.url }, mimetype: file.contentType }
@@ -3077,7 +3148,7 @@ test("Newsletter photos publish in order before the first acknowledgment window 
 		const attachmentUrl = `data:image/png;base64,${pngBase64}`;
 
 		const notices = [];
-		harness.fakeClient.ev.emit("discordMessage", {
+		const sendAlbum = harness.fakeClient.ev.listeners("discordMessage")[0]({
 			jid: "120363123456789@newsletter",
 			forwardContext: null,
 			message: {
@@ -3133,16 +3204,35 @@ test("Newsletter photos publish in order before the first acknowledgment window 
 		assert.equal(harness.fakeClient.sendCalls[1].content.caption, undefined);
 		assert.ok(harness.fakeClient.sendCalls[0].content.image);
 		const jid = "120363123456789@newsletter";
-		noteNewsletterAckError({ jid, messageId: "sent-1", errorCode: "400" });
-		assert.ok(
-			await waitFor(
-				() => !getPendingNewsletterSend({ jid, outboundId: "sent-1" }),
-			),
-		);
+		const update = harness.fakeClient.ev.listeners("messages.update")[0];
+		const key = { remoteJid: jid, fromMe: true, id: "sent-1" };
+		await update([
+			{
+				key,
+				update: {
+					status: WAMessageStatus.ERROR,
+					messageStubParameters: ["400"],
+				},
+			},
+		]);
+		assert.equal(getPendingNewsletterSend({ jid, outboundId: "sent-1" }), null);
 		assert.equal(
 			getPendingNewsletterSend({ jid, outboundId: "sent-2" })?.discordMessageId,
 			"dc-newsletter-consecutive",
 		);
+		const second = { ...key, id: "sent-2" };
+		await update([
+			{
+				key: second,
+				update: {
+					status: WAMessageStatus.SERVER_ACK,
+					key: { ...second, server_id: "42" },
+				},
+			},
+		]);
+		await sendAlbum;
+		assert.equal(state.lastMessages["sent-1"], undefined);
+		assert.equal(state.lastMessages["dc-newsletter-consecutive"], "42");
 		assert.equal(notices.length, 0);
 	} finally {
 		harness.cleanup();
@@ -3339,6 +3429,10 @@ test("Newsletter URL fallback enabled never sends WhatsApp media payloads", asyn
 	const harness = await setupWhatsAppHarness({ oneWay: "bidirectional" });
 	try {
 		state.settings.NewsletterMediaUrlFallback = true;
+		let previews = 0;
+		utils.whatsapp.generateLinkPreview = async () => {
+			previews++;
+		};
 		const notices = [];
 
 		harness.fakeClient.ev.emit("discordMessage", {
@@ -3375,6 +3469,8 @@ test("Newsletter URL fallback enabled never sends WhatsApp media payloads", asyn
 
 		await delay(200);
 
+		assert.equal(previews, 0);
+		assert.equal(harness.fakeClient.sendCalls[0].options.getUrlInfo, undefined);
 		assert.equal(harness.fakeClient.sendCalls.length, 1);
 		assert.equal(
 			harness.fakeClient.sendCalls[0]?.content?.text,
@@ -3671,4 +3767,296 @@ test("WhatsApp edited messages are flagged as edits", async () => {
 	} finally {
 		harness.cleanup();
 	}
+});
+
+test("mirrored Status reactions use the stored sender or our own key for add and remove", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	state.settings.MirrorWAStatuses = true;
+	const jid = "status@broadcast";
+	const client = harness.fakeClient;
+	for (const [id, participant, fromMe] of [
+		["pn", "123:2@s.whatsapp.net", false],
+		["lid", "456:3@lid", false],
+		["own", undefined, true],
+	]) {
+		await client.ev.listeners("messages.upsert")[0]({
+			type: "notify",
+			messages: [
+				{ key: { remoteJid: jid, id, participant, fromMe }, message: "story" },
+			],
+		});
+		state.lastMessages[`dc-${id}`] = id;
+		for (const removed of [false, true]) {
+			await react(harness, jid, `dc-${id}`, "🔥", removed);
+			const { content, options } = client.sendCalls.at(-1);
+			assert.deepEqual(content.react.key, {
+				remoteJid: jid,
+				id,
+				fromMe,
+				...(participant
+					? { participant: participant.replace(/:\d+@/u, "@") }
+					: {}),
+			});
+			assert.equal(content.react.text, removed ? "" : "🔥");
+			assert.equal(options.broadcast, true);
+			assert.equal(options.statusJidList, undefined);
+			await client.ev.listeners("messages.reaction")[0]([
+				{
+					key: content.react.key,
+					reaction: { key: { fromMe: true }, text: content.react.text },
+				},
+			]);
+		}
+	}
+	assert.equal(client.sendCalls.length, 6);
+	assert.deepEqual(harness.forwarded.reactions, []);
+});
+
+test("status reactions never guess a poster from Discord or bypass routing settings", async (t) => {
+	let allowed = true;
+	const harness = await setupWhatsAppHarness({ inWhitelist: () => allowed });
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	state.settings.MirrorWAStatuses = true;
+	const jid = "status@broadcast";
+	state.lastMessages.dc = "missing";
+	await react(harness, jid, "dc");
+	for (const participant of [undefined, "123@g.us", "bad123@lid"]) {
+		const id = String(participant);
+		await harness.fakeClient.ev.listeners("messages.upsert")[0]({
+			type: "notify",
+			messages: [
+				{
+					key: { remoteJid: jid, id, participant, fromMe: false },
+					message: "story",
+				},
+			],
+		});
+		state.lastMessages.dc = id;
+		await react(harness, jid, "dc");
+	}
+	messageStore.set({
+		key: { id: "valid", remoteJid: jid, participant: "123@lid", fromMe: false },
+	});
+	state.lastMessages.dc = "valid";
+	allowed = false;
+	await react(harness, jid, "dc");
+	allowed = true;
+	state.settings.MirrorWAStatuses = false;
+	await react(harness, jid, "dc");
+	state.settings.MirrorWAStatuses = true;
+	state.settings.oneWay = "to-discord";
+	await react(harness, jid, "dc");
+	assert.deepEqual(harness.fakeClient.sendCalls, []);
+});
+
+test("newsletter URL posts use one guarded preview, preserve native quotes and fall back to text", async (t) => {
+	const originalQuote = utils.whatsapp.createQuoteMessage.bind(utils.whatsapp);
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const jid = "123@newsletter",
+		url = "https://example.com/news";
+	state.chats[jid] = { channelId: "chan" };
+	state.lastMessages.ref = "44";
+	const reference = { channelId: "chan", messageId: "ref" };
+	const client = {
+		channels: {
+			fetch: async () => ({
+				messages: { fetch: async () => ({ id: "ref", content: "original" }) },
+			}),
+		},
+	};
+	utils.whatsapp.createQuoteMessage = (message, target) =>
+		originalQuote({ ...message, client }, target);
+	let lookups = 0;
+	utils.whatsapp.generateLinkPreview = async () => {
+		if (++lookups === 2) throw new Error("synthetic blocked redirect");
+		return { "matched-text": url, "canonical-url": url, title: "News" };
+	};
+	for (const [id, ref] of [
+		["reply", reference],
+		["failed", undefined],
+		["other", { ...reference, channelId: "other" }],
+	]) {
+		await post(harness, jid, id, url, ref);
+		const { content, options } = harness.fakeClient.sendCalls.at(-1);
+		assert.equal(options.getUrlInfo, undefined);
+		const generated = await generateWAMessage(jid, content, {
+			...options,
+			userJid: "100@s.whatsapp.net",
+		});
+		const ext = generated.message.extendedTextMessage;
+		assert.equal(ext.text, url);
+		assert.equal(ext.matchedText || null, id === "failed" ? null : url);
+		assert.equal(ext.contextInfo?.stanzaId, id === "reply" ? "44" : undefined);
+		if (id === "reply") assert.equal(ext.contextInfo.participant, jid);
+	}
+	assert.equal(lookups, 3);
+	assert.equal(harness.fakeClient.sendCalls.length, 3);
+});
+
+test("newsletter ACKs map only the exact pending post, even when received out of order", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const client = harness.fakeClient;
+	const jid = "120@newsletter";
+	const ids = ["3EB0123456789012345678", "3EB0123456789012345679"];
+	let next = 0;
+	client.sendMessage = async (_jid, content) => ({
+		key: { remoteJid: jid, id: ids[next++], fromMe: true },
+		message: { conversation: content.text },
+	});
+	await post(harness, jid, "first", "one");
+	await post(harness, jid, "second", "two");
+	const ack = (index, serverId, remoteJid = jid) => {
+		const key = { id: ids[index], fromMe: true, remoteJid };
+		return client.ev.listeners("messages.update")[0]([
+			{
+				key,
+				update: {
+					key: { ...key, server_id: serverId },
+					status: WAMessageStatus.SERVER_ACK,
+				},
+			},
+		]);
+	};
+	const liveUpdate = (serverId, content = []) =>
+		client.ws.emit("CB:notification,type:newsletter", {
+			attrs: { from: jid },
+			content: [
+				{
+					tag: "live_updates",
+					content: [
+						{
+							tag: "messages",
+							content: [
+								{ tag: "message", attrs: { server_id: serverId }, content },
+							],
+						},
+					],
+				},
+			],
+		});
+	await ack(0, "99", "900@newsletter");
+	liveUpdate("90");
+	assert.equal(state.lastMessages.first, ids[0]);
+	assert.equal(state.lastMessages.second, ids[1]);
+	await ack(1, "22");
+	await ack(1, "22");
+	liveUpdate("22");
+	liveUpdate("91", [{ tag: "reactions", content: [] }]);
+	assert.equal(state.lastMessages.second, "22");
+	assert.equal(state.lastMessages.first, ids[0]);
+	assert.ok(getPendingNewsletterSend({ jid, outboundId: ids[0] }));
+	assert.equal(getPendingNewsletterSend({ jid, outboundId: ids[1] }), null);
+	assert.equal(
+		messageStore.get({ remoteJid: jid, id: "22" }).message.conversation,
+		"two",
+	);
+	await ack(0, "21");
+	await react(harness, jid, "first");
+	assert.equal(client.newsletterReactionCalls[0].serverId, "21");
+});
+
+test("newsletter recovery skips unrelated and ambiguous posts after restart", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const jid = "120@newsletter";
+	const id = "3EB012345678901234567B";
+	state.lastMessages.dc = id;
+	const messageTimestamp = Math.floor(Date.now() / 1000);
+	messageStore.set({
+		key: { remoteJid: jid, id, fromMe: true },
+		messageTimestamp,
+		message: { conversation: "same" },
+	});
+	for (const candidates of [["other"], ["same", "same"]]) {
+		harness.fakeClient.newsletterFetchMessages = async () =>
+			candidates.map((conversation, i) => ({
+				key: { remoteJid: jid, server_id: String(50 + i) },
+				messageTimestamp,
+				message: { conversation },
+			}));
+		const notices = [];
+		await react(harness, jid, "dc", "🔥", false, notices);
+		assert.match(notices[0], /unavailable/);
+		assert.equal(state.lastMessages.dc, id);
+		assert.equal(harness.fakeClient.newsletterReactionCalls.length, 0);
+	}
+});
+
+test("unresolved and rejected newsletter reactions leave no false echo markers", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	const client = harness.fakeClient,
+		jid = "120@newsletter",
+		notices = [];
+	state.lastMessages.dc = "3EB012345678901234567A";
+	await react(harness, jid, "dc", "🔥", false, notices);
+	assert.match(notices[0], /unavailable/);
+	assert.equal(client.newsletterReactionCalls.length, 0);
+	state.lastMessages.dc = "71";
+	const emit = () =>
+		client.ev.emit("newsletter.reaction", {
+			id: jid,
+			server_id: "71",
+			reaction: { code: "🔥" },
+		});
+	client.newsletterReactMessage = async () => {
+		throw Object.assign(new Error("synthetic rejection"), {
+			output: { statusCode: 403 },
+		});
+	};
+	await react(harness, jid, "dc", "🔥", false, notices);
+	assert.match(notices[1], /Couldn't apply/);
+	assert.equal(
+		getNewsletterMessageDebug({ jid, discordMessageId: "dc" }).at(-1)
+			.statusCode,
+		403,
+	);
+	emit();
+	assert.equal(harness.forwarded.reactions.length, 1);
+	client.newsletterReactMessage = async () => {
+		emit();
+	};
+	await react(harness, jid, "dc");
+	assert.equal(harness.forwarded.reactions.length, 1);
+});
+
+test("a recovered upsert supersedes its buffered placeholder and still crosses the bridge once", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const ev = makeEventBuffer({ debug() {}, trace() {}, warn() {} });
+	t.after(() => ev.destroy());
+	const upserts = [];
+	ev.on("messages.upsert", (update) => upserts.push(update));
+	const key = {
+		remoteJid: "123@s.whatsapp.net",
+		id: "recovered",
+		fromMe: false,
+	};
+	ev.buffer();
+	ev.emit("messages.upsert", {
+		type: "notify",
+		messages: [{ key, messageTimestamp: 1 }],
+	});
+	ev.emit("messages.upsert", {
+		type: "notify",
+		requestId: "phone",
+		messages: [{ key, messageTimestamp: 1, message: "received" }],
+	});
+	ev.flush();
+	assert.equal(upserts.length, 1);
+	assert.equal(upserts[0].requestId, "phone");
+	await harness.fakeClient.ev.listeners("messages.upsert")[0](upserts[0]);
+	assert.deepEqual(
+		harness.forwarded.messages.map((msg) => msg.content),
+		["received"],
+	);
 });

@@ -131,7 +131,7 @@ test("newsletter preparation bypasses encrypted caches and cleans temporary file
 	}
 });
 
-test("newsletter stanzas retain the handle for retries and keep text sends unchanged", async () => {
+test("newsletter stanzas preserve retry handles and distinguish URL posts from ordinary text", async () => {
 	const source = await fs.readFile(
 		"node_modules/baileys/lib/Socket/messages-send.js",
 		"utf8",
@@ -146,6 +146,12 @@ test("newsletter stanzas retain the handle for retries and keep text sends uncha
 		{ imageMessage },
 		{ imageMessage },
 		{ conversation: "hello" },
+		{
+			extendedTextMessage: {
+				text: "https://example.com",
+				matchedText: "https://example.com",
+			},
+		},
 	]) {
 		let stanza;
 		await vm.runInNewContext(`(async()=>{${branch}})()`, {
@@ -156,7 +162,7 @@ test("newsletter stanzas retain the handle for retries and keep text sends uncha
 			newsletterMutation: undefined,
 			patchMessageBeforeSending: undefined,
 			getMediaType: (m) => (m.imageMessage ? "image" : undefined),
-			NEWSLETTER_MEDIA_TYPES: new Set(["image"]),
+			NEWSLETTER_MEDIA_TYPES: new Set(["image", "url"]),
 			newsletterMediaHandles,
 			isSameNewsletterUpload,
 			getMessageType: () => "text",
@@ -178,7 +184,11 @@ test("newsletter stanzas retain the handle for retries and keep text sends uncha
 		);
 		assert.equal(
 			stanza.content[0].attrs.mediatype,
-			message.imageMessage ? "image" : undefined,
+			message.imageMessage
+				? "image"
+				: message.extendedTextMessage
+					? "url"
+					: undefined,
 		);
 	}
 });

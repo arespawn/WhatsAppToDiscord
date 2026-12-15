@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MessageRetryManager } from "baileys";
 
 import { getBaileysVersion } from "../src/clientFactories.js";
 
@@ -58,5 +59,22 @@ test("WhatsApp version lookup falls back to the Baileys revision", async () => {
 		]);
 	} finally {
 		global.fetch = originalFetch;
+	}
+});
+
+test("group retries keep the message for other members and direct retries evict only their own copy", () => {
+	const retry = new MessageRetryManager({ debug() {} }, 5);
+	const group = "100@g.us";
+	const dm = "200@lid";
+	retry.addRecentMessage(group, "shared", { conversation: "group" });
+	retry.addRecentMessage(dm, "shared", { conversation: "direct" });
+	retry.markRetrySuccess("shared", dm);
+	assert.equal(retry.getRecentMessage(dm, "shared"), undefined);
+	for (let member = 0; member < 2; member++) {
+		assert.equal(
+			retry.getRecentMessage(group, "shared")?.message.conversation,
+			"group",
+		);
+		retry.markRetrySuccess("shared", group);
 	}
 });

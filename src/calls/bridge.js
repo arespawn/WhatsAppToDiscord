@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { jidNormalizedUser } from "baileys";
 import { PermissionFlagsBits as P } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
+import { directUser } from "../internal/directUser.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
@@ -34,13 +34,6 @@ const eligible = () =>
 	(config().enabled || config().receptionist || config().reply !== "off");
 const allowed = (jid, alt) =>
 	direct(jid) && utils.whatsapp.inWhitelist({ chatId: jid, remoteJidAlt: alt });
-
-// Validate before normalization so malformed IDs cannot become allowed users.
-const directUser = (value) =>
-	typeof value === "string" &&
-	/^\d+(?:_\d+)?(?::\d+)?@(?:s\.whatsapp\.net|lid)$/u.test(value)
-		? jidNormalizedUser(value)
-		: null;
 
 // baileys-voip's learnIdentity can write an offer's claims before "incoming".
 // Suppress both writes only for the call manager. Normal Baileys sync and

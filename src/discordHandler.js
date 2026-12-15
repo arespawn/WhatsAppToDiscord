@@ -6381,7 +6381,8 @@ client.on("messageReactionAdd", async (reaction, user) => {
 		state.lastMessages[reaction.message.id] = messageId;
 		state.lastMessages[messageId] = reaction.message.id;
 	}
-	if (newsletterChat) {
+	// Once there is a mapping the WhatsApp handler owns the ACK wait and fetch.
+	if (newsletterChat && !messageId) {
 		const resolvedServerId = await waitForNewsletterServerId({
 			discordMessageId: reaction.message.id,
 			candidateId: messageId,
@@ -6459,7 +6460,8 @@ client.on("messageReactionRemove", async (reaction, user) => {
 		state.lastMessages[reaction.message.id] = messageId;
 		state.lastMessages[messageId] = reaction.message.id;
 	}
-	if (newsletterChat) {
+	// Once there is a mapping the WhatsApp handler owns the ACK wait and fetch.
+	if (newsletterChat && !messageId) {
 		const resolvedServerId = await waitForNewsletterServerId({
 			discordMessageId: reaction.message.id,
 			candidateId: messageId,

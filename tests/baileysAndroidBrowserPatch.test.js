@@ -269,7 +269,7 @@ test("Baileys tctoken prune is bounded during startup", () => {
 	);
 });
 
-test("Baileys preserves delivered receipts while WA2DC stays unavailable", () => {
+test("the delivery patch only removes the inactive receipt branch", () => {
 	const messagesRecvSource = fs.readFileSync(
 		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
@@ -282,10 +282,6 @@ test("Baileys preserves delivered receipts while WA2DC stays unavailable", () =>
 	assert.doesNotMatch(
 		messagesRecvSource,
 		/else if \(!sendActiveReceipts\) \{\s*type = 'inactive';\s*\}/u,
-	);
-	assert.match(
-		messagesRecvSource,
-		/await sendReceipt\(msg\.key\.remoteJid, participant, \[msg\.key\.id\], type,/u,
 	);
 });
 

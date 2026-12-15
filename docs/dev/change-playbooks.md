@@ -6,7 +6,7 @@
 
 ## Add or change a slash command
 
-Slash commands live in `commandHandlers` in `src/discordHandler.js`. Define the registration `description`, ordered `options`, and `execute(ctx)` implementation.
+Slash commands live in `src/discord/commands/`. Add each command to the relevant group and include new groups in `registry.js`. Keep the order stable and leave the unknown command unregistered. Define the registration `description`, ordered `options`, and `execute(ctx)` implementation.
 
 - Keep registration through `slashCommands` / `registerSlashCommands()`.
 - Keep replies ephemeral outside the control channel through `CommandResponder`.

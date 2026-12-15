@@ -56,7 +56,7 @@ Persistence and routing:
 Transports and normalization:
 
 - `src/discordHandler.js`: Discord client and event wiring. `src/discord/` owns per-client message caches, delivery, forwarding, typing, interactions and grouped slash commands.
-- `src/whatsappHandler.js`: Baileys socket, WhatsApp-side events, pairing profiles, and bridge dispatch
+- `src/whatsappHandler.js`: Baileys socket and reconnect lifecycle. `src/whatsapp/` owns pairing profiles, incoming and outgoing messages, media, polls and newsletter events. Register bridge handlers through the socket session so reconnect and shutdown remove only WA2DC listeners. Subscription deadlines and reaction echoes belong to that socket.
 - `src/clientFactories.js`: Discord/Baileys client construction, version selection, and injectable test overrides
 - `src/whatsappResync.js`: lightweight contact/participating-group refresh
 - `src/groupMetadataCache.js` / `src/groupMetadataRefresh.js`: bounded metadata caching and scheduled refresh

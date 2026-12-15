@@ -1,25 +1,16 @@
 import * as baileys from "baileys";
 import {
-	NEWSLETTER_ACK_WAIT_WITH_SERVER_ID_MS,
-	NEWSLETTER_ACK_WAIT_WITHOUT_SERVER_ID_MS,
-} from "../contracts.js";
-import {
 	decodeNewsletterMetadata,
 	NEWSLETTER_METADATA_QUERY_ID,
 } from "../internal/newsletterMetadata.js";
 import {
-	getNewsletterServerIdFromMessage,
+	isNewsletterJid,
+	newsletterAckWaitMsForSentMessage,
 	normalizeBridgeMessageId,
 } from "../newsletterBridge.js";
 import state from "../state.js";
 import utils from "../utils.js";
 
-const newsletterAckWaitMsForSentMessage = (sentMessage) =>
-	getNewsletterServerIdFromMessage(sentMessage)
-		? NEWSLETTER_ACK_WAIT_WITH_SERVER_ID_MS
-		: NEWSLETTER_ACK_WAIT_WITHOUT_SERVER_ID_MS;
-const isNewsletterJid = (jid = "") =>
-	typeof jid === "string" && jid.endsWith("@newsletter");
 const NEWSLETTER_CREATE_QUERY_ID =
 	baileys.QueryIds?.CREATE || "8823471724422422";
 const NEWSLETTER_CREATE_DATA_PATH =

@@ -1,4 +1,14 @@
+import {
+	NEWSLETTER_ACK_WAIT_WITH_SERVER_ID_MS,
+	NEWSLETTER_ACK_WAIT_WITHOUT_SERVER_ID_MS,
+} from "./contracts.js";
 import state from "./state.js";
+export const newsletterAckWaitMsForSentMessage = (sentMessage) =>
+	getNewsletterServerIdFromMessage(sentMessage)
+		? NEWSLETTER_ACK_WAIT_WITH_SERVER_ID_MS
+		: NEWSLETTER_ACK_WAIT_WITHOUT_SERVER_ID_MS;
+export const isNewsletterJid = (jid = "") =>
+	typeof jid === "string" && jid.endsWith("@newsletter");
 
 const NEWSLETTER_ACK_ERROR_TTL_MS = 30 * 1000;
 const DEFAULT_NEWSLETTER_ACK_WAIT_MS = 1200;

@@ -160,7 +160,7 @@ test("parseSettings recovers via firstRun on corrupted JSON (mocked Discord boot
 
 		async login(token) {
 			capturedToken = token;
-			queueMicrotask(() => this.emit("ready"));
+			queueMicrotask(() => this.emit("clientReady"));
 			queueMicrotask(() => this.emit("guildCreate", fakeGuild));
 			return this;
 		}

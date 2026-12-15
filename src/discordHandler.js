@@ -1304,7 +1304,7 @@ const setControlChannel = async () => {
 	controlChannel = await utils.discord.getControlChannel();
 };
 
-client.on("ready", async () => {
+client.on(discordJs.Events.ClientReady, async () => {
 	await setControlChannel();
 	await registerSlashCommands();
 	await calls

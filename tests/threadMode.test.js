@@ -87,7 +87,7 @@ class FakeDiscordClient extends EventEmitter {
 	}
 
 	async login() {
-		queueMicrotask(() => this.emit("ready"));
+		queueMicrotask(() => this.emit("clientReady"));
 		return this;
 	}
 }

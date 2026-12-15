@@ -193,6 +193,7 @@ export const revertExecutableToBackupSync = ({
 };
 
 export const revertPackagedArtifactsToBackupSync = ({
+	restoreRuntime,
 	currentExeName,
 	execPath = process.execPath,
 	cwd = process.cwd(),
@@ -212,7 +213,11 @@ export const revertPackagedArtifactsToBackupSync = ({
 
 	const runtimePath = pathModule.join(pathModule.dirname(execPath), "runtime");
 	const runtimeBackupPath = `${runtimePath}.oldVersion`;
-	const hasRuntimeBackup = fsModule.existsSync(runtimeBackupPath);
+	const marker = `${executableResult.backupPath}.embedded`;
+	const embedded = fsModule.existsSync(marker);
+	const hasRuntimeBackup =
+		(restoreRuntime ?? !embedded) && fsModule.existsSync(runtimeBackupPath);
+	if (embedded) fsModule.rmSync(marker, { force: true });
 
 	try {
 		if (hasRuntimeBackup) {

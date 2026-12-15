@@ -21,7 +21,7 @@ Persistent app and WhatsApp authentication state is stored in `storage/wa2dc.sql
 Bridging necessarily sends data through WhatsApp and Discord according to their services and privacy terms. WA2DC may also:
 
 - Fetch public URLs and thumbnails from the WA2DC host to create link previews
-- Contact GitHub to check for releases and download signed packaged updates/runtime sidecars
+- Contact GitHub to check for releases and download signed packaged updates
 - Serve locally downloaded files over the optional operator-configured download server
 
 The documentation site is hosted through GitHub Pages and loads Docsify assets from jsDelivr. Those providers may process access data under their own privacy policies.

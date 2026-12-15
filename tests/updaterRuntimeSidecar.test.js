@@ -166,161 +166,23 @@ async function makeRuntime(dir) {
 	);
 }
 
-test("packaged startup bootstraps runtime sidecar when missing", async (t) => {
-	t.mock.method(os, "platform", () => "linux");
-	const tempDir = await fsPromises.mkdtemp(
-		path.join(os.tmpdir(), "wa2dc-runtime-bootstrap-"),
+test("runtime health rejects stale stamps, missing packages and mismatched versions", async (t) => {
+	const dir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "wa2dc-health-"));
+	t.after(() => fsPromises.rm(dir, { recursive: true, force: true }));
+	await makeRuntime(dir);
+	assert.equal(
+		runtimeIssue(dir, "v9.9.9", () => null),
+		null,
 	);
-	const currentExePath = path.join(tempDir, "WA2DC-Linux");
-	const runtimePath = path.join(tempDir, "runtime");
-	const stagedRuntimeRoot = await fsPromises.mkdtemp(
-		path.join(os.tmpdir(), "wa2dc-runtime-bootstrap-staged-"),
+	assert.match(runtimeIssue(dir, "v9.9.10"), /Outdated/);
+	const pkg = path.join(dir, "node_modules", "canvas", "package.json");
+	await fsPromises.writeFile(
+		pkg,
+		JSON.stringify({ name: "canvas", version: "0.1.0" }),
 	);
-	const archivePath = path.join(
-		stagedRuntimeRoot,
-		"WA2DC-Linux.runtime.tar.gz",
-	);
-
-	const originalProcessPkgDescriptor = Object.getOwnPropertyDescriptor(
-		process,
-		"pkg",
-	);
-	const originalUpdater = {
-		stageReleaseArtifacts: utils.updater.stageReleaseArtifacts,
-		getCurrentExecutablePath: utils.updater.getCurrentExecutablePath,
-	};
-	const defaultExeNameDescriptor = Object.getOwnPropertyDescriptor(
-		utils.updater,
-		"defaultExeName",
-	);
-	const originalLogger = state.logger;
-	const originalKeepOldBinary = state.settings.KeepOldBinary;
-
-	try {
-		await fsPromises.writeFile(currentExePath, "binary");
-		await makeRuntime(path.join(stagedRuntimeRoot, "runtime"));
-		t.mock.method(utils.updater, "runtimeIssue", (dir, version) =>
-			runtimeIssue(dir, version, () => null),
-		);
-		await tar.create(
-			{
-				cwd: stagedRuntimeRoot,
-				file: archivePath,
-				gzip: true,
-				portable: true,
-			},
-			["runtime"],
-		);
-
-		Object.defineProperty(process, "pkg", {
-			configurable: true,
-			value: {},
-		});
-		utils.updater.getCurrentExecutablePath = () => currentExePath;
-		Object.defineProperty(utils.updater, "defaultExeName", {
-			configurable: true,
-			get: () => "WA2DC-Linux",
-		});
-		const updateStage = await fsPromises.mkdtemp(
-			path.join(os.tmpdir(), "wa2dc-runtime-bootstrap-stage-"),
-		);
-		const stagedRuntimePath = path.join(
-			updateStage,
-			"WA2DC-Linux.runtime.tar.gz",
-		);
-		await fsPromises.copyFile(archivePath, stagedRuntimePath);
-		utils.updater.stageReleaseArtifacts = async () => ({
-			directory: updateStage,
-			executablePath: null,
-			runtimeArchivePath: stagedRuntimePath,
-		});
-		state.logger = { info() {}, warn() {}, error() {} };
-		state.settings.KeepOldBinary = false;
-
-		const result = await utils.updater.ensureRuntimeSidecar("v9.9.9");
-		assert.equal(result, true);
-		assert.match(
-			await fsPromises.readFile(path.join(runtimePath, "package.json"), "utf8"),
-			/bootstrapped runtime/u,
-		);
-		await assert.rejects(
-			() => fsPromises.stat(`${runtimePath}.oldVersion`),
-			/ENOENT/,
-		);
-		const backup = `${runtimePath}.oldVersion`;
-		await fsPromises.mkdir(backup);
-		await fsPromises.writeFile(path.join(backup, "rollback"), "preserved");
-		const broken = path.join(runtimePath, "node_modules", "baileys-voip");
-		await fsPromises.rm(broken, { recursive: true });
-		let downloads = 0;
-		utils.updater.stageReleaseArtifacts = async (version, options) => {
-			downloads++;
-			assert.equal(version, "v9.9.9");
-			assert.equal(options.executable, false);
-			if (downloads === 1) throw new Error("release_asset_signature_invalid");
-			const directory = await fsPromises.mkdtemp(path.join(tempDir, "stage-"));
-			return { directory, runtimeArchivePath: archivePath };
-		};
-		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), false);
-		assert.match(state.runtimeWarning, /baileys-voip.*Restart online/);
-		assert.ok(fs.existsSync(path.join(runtimePath, "node_modules", "sharp")));
-		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), true);
-		assert.equal(state.runtimeWarning, null);
-		assert.ok(fs.existsSync(broken));
-		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), true);
-		assert.equal(downloads, 2);
-		assert.equal(
-			await fsPromises.readFile(path.join(backup, "rollback"), "utf8"),
-			"preserved",
-		);
-		assert.match(runtimeIssue(runtimePath, "v9.9.10"), /Outdated/);
-		const metadata = JSON.parse(
-			await fsPromises.readFile(path.join(runtimePath, "package.json")),
-		);
-		metadata.wa2dc.arch = "other";
-		await fsPromises.writeFile(
-			path.join(runtimePath, "package.json"),
-			JSON.stringify(metadata),
-		);
-		assert.match(runtimeIssue(runtimePath, "v9.9.9"), /wrong platform/);
-		t.mock.method(fsPromises, "rename", async (from, to) => {
-			if (to === runtimePath && path.basename(from) === "runtime")
-				throw new Error("swap denied");
-			return new Promise((resolve, reject) =>
-				fs.rename(from, to, (error) => (error ? reject(error) : resolve())),
-			);
-		});
-		assert.equal(await utils.updater.ensureRuntimeSidecar("v9.9.9"), false);
-		assert.match(
-			await fsPromises.readFile(path.join(runtimePath, "package.json"), "utf8"),
-			/"other"/,
-		);
-		assert.equal(
-			await fsPromises.readFile(path.join(backup, "rollback"), "utf8"),
-			"preserved",
-		);
-		state.runtimeWarning = null;
-	} finally {
-		if (originalProcessPkgDescriptor) {
-			Object.defineProperty(process, "pkg", originalProcessPkgDescriptor);
-		} else {
-			delete process.pkg;
-		}
-		utils.updater.stageReleaseArtifacts = originalUpdater.stageReleaseArtifacts;
-		utils.updater.getCurrentExecutablePath =
-			originalUpdater.getCurrentExecutablePath;
-		if (defaultExeNameDescriptor) {
-			Object.defineProperty(
-				utils.updater,
-				"defaultExeName",
-				defaultExeNameDescriptor,
-			);
-		}
-		state.logger = originalLogger;
-		state.settings.KeepOldBinary = originalKeepOldBinary;
-		await fsPromises.rm(tempDir, { recursive: true, force: true });
-		await fsPromises.rm(stagedRuntimeRoot, { recursive: true, force: true });
-	}
+	assert.match(runtimeIssue(dir, "v9.9.9"), /Incompatible.*canvas/);
+	await fsPromises.unlink(pkg);
+	assert.match(runtimeIssue(dir, "v9.9.9"), /Missing.*canvas/);
 });
 
 test("runtime archive install falls back to copy when rename crosses filesystems", async () => {

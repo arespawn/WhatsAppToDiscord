@@ -1,16 +1,9 @@
-import { createRequire } from "node:module";
-import path from "node:path";
 import { PassThrough } from "node:stream";
+import { runtimeRequire } from "../runtimeModules.js";
 import { loadRelayTransport } from "./relayTransport.js";
 
 // Load the native relay, DAVE library and VoIP WASM only for opted-in users.
-export function loadVoiceRuntime(
-	runtime = createRequire(
-		process.pkg
-			? path.join(path.dirname(process.execPath), "runtime", "package.json")
-			: import.meta.url,
-	),
-) {
+export function loadVoiceRuntime(runtime = runtimeRequire()) {
 	const load = (name) => {
 		try {
 			return runtime(name);

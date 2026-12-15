@@ -19,6 +19,7 @@ WA2DC does not change `.env` permissions. Restrict it to the runtime account, fo
 | `WA2DC_TOKEN` | Supplies the Discord token during first-run setup | Prompted interactively when absent; the resulting token is persisted in SQLite |
 | `WA2DC_DB_PASSPHRASE` | Encrypts SQLite payload columns at rest | Must be set before first database creation; setting it later does not convert an existing unencrypted database |
 | `WA2DC_UPDATE_CHANNEL` | Chooses release notifications | `stable`; use `unstable` for prereleases |
+| `WA2DC_CACHE_DIR` | Sets the parent directory for the packaged [runtime cache](#media-tooling) | Absolute path, optional |
 | `WA2DC_KEEP_OLD_BINARY` | Forces retention of the previous packaged executable for rollback | Set to `1`; packaged installs normally retain rollback data through the persisted default |
 | `WA2DC_LOG_LEVEL` | Sets watchdog and worker Pino verbosity | `info`; valid values are `trace`, `debug`, `info`, `warn`, `error`, `fatal`, and `silent` |
 | `WA2DC_TLS_TRUST_CHECK` | Runs anonymous certificate-rejection and HTTPS positive-control checks, then exits before opening storage or starting the bridge | Unset; set to `1` when launching the watchdog entry point or packaged executable. See [TLS validation](dev/security-and-privacy.md#temporary-application-distrust) for the contacted hosts and output |
@@ -61,7 +62,15 @@ Do not edit SQLite rows while WA2DC is running. Use slash commands to change sup
 
 `ffmpeg` is optional and is not installed by WA2DC. It enables Discord voice-message normalization, WhatsApp GIF-to-GIF conversion, and opt-in WhatsApp audio-to-MP3 conversion. Each flow falls back to a compatible original payload when possible.
 
-Packaged binaries use `runtime/` for native modules such as `sharp`, `canvas`, `jsdom`, and `lottie-web`. Signed packaged updates download and verify the executable and matching sidecar in a private staging directory before replacing either installed artifact. Packaged startup can bootstrap a missing sidecar from a matching signed release asset.
+The executable includes native media and voice libraries. At startup WA2DC verifies the installed files and recreates missing or damaged copies from the executable. It can do this offline. Keep the cache on a local volume where the service account can write and load native libraries.
+
+| Platform | Default cache location |
+| --- | --- |
+| Linux | `$XDG_CACHE_HOME/wa2dc` or `$HOME/.cache/wa2dc` |
+| macOS | `$HOME/Library/Caches/WA2DC` |
+| Windows | `%LOCALAPPDATA%\WA2DC\Cache` |
+
+To relocate the cache, set `WA2DC_CACHE_DIR` to an absolute parent directory. WA2DC creates its own `wa2dc` subdirectory. Keep `storage/` separate. The cache holds code and native libraries and can be rebuilt without pairing again.
 
 The official Docker image contains the native image/sticker libraries but does not currently include optional `ffmpeg`. Build a custom image if those conversions are required in Docker.
 
@@ -83,7 +92,7 @@ The built-in server is local-only by default. To expose it to other devices, con
 
 Official container releases publish immutable version tags plus the moving `latest` tag for stable releases and `unstable` for prereleases. Docker Compose uses `latest` by default. Use `unstable` only when deliberately following prereleases, and pin an immutable version tag when predictable rollback is important.
 
-The packaged watchdog automatically restores the previous executable and runtime sidecar after two nonzero startup exits inside the 120-second update-validation window.
+After two nonzero startup exits inside the 120-second update validation window, the packaged watchdog restores the previous executable and any matching legacy runtime backup.
 
 Stable checks use GitHub's latest stable-release endpoint and never select a prerelease. The `unstable` channel follows beta releases only and scans enough release history to handle long beta cycles. WA2DC never offers an older release when the installed version is newer. Releases from `v2.5.0-beta.1` onward require the signed update manifest as well as the individual asset signatures; earlier releases retain the fixed legacy signature flow for compatibility.
 

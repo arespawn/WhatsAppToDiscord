@@ -5,6 +5,7 @@ storage.db
 downloads/
 *.exe
 *.oldVersion
+*.oldVersion.embedded
 build/
 *.bat
 storage/

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import * as tar from "tar";
 import { requests } from "./internal/http.js";
-import { runtimeIssue } from "./runtimeHealth.js";
+import { revertPackagedArtifactsToBackupSync } from "./runnerLogic.js";
+
 import state from "./state.js";
 import {
 	compareVersionTags,
@@ -77,8 +77,6 @@ const updater = {
 		return `${defaultExeName}.runtime.tar.gz`;
 	},
 
-	runtimeIssue,
-
 	get channel() {
 		const envChannel = process.env.WA2DC_UPDATE_CHANNEL?.toLowerCase();
 		const configuredChannel = (
@@ -112,6 +110,7 @@ const updater = {
 			}
 		}
 
+		await fs.promises.rm(`${backupPath}.embedded`, { force: true });
 		await fs.promises.rename(currentPath, backupPath);
 		return true;
 	},
@@ -144,93 +143,30 @@ const updater = {
 		return true;
 	},
 
-	cleanOldVersion() {
+	cleanOldVersion(legacy) {
 		if (
 			process.env.WA2DC_KEEP_OLD_BINARY === "1" ||
 			state.settings?.KeepOldBinary
 		) {
 			return;
 		}
-		const candidates = [
-			`${this.getCurrentExecutablePath()}.oldVersion`,
-			`${this.getRuntimeSidecarPath()}.oldVersion`,
-		];
-		for (const candidate of candidates) {
-			fs.rm(candidate, { recursive: true, force: true }, () => 0);
-		}
-	},
-
-	async revertChanges() {
-		const currentPath = this.getCurrentExecutablePath();
-		const backupPath = `${currentPath}.oldVersion`;
-		const runtimePath = this.getRuntimeSidecarPath();
-		const runtimeBackupPath = `${runtimePath}.oldVersion`;
-
-		try {
-			await fs.promises.access(runtimeBackupPath, fs.constants.F_OK);
-			try {
-				await fs.promises.rm(runtimePath, { recursive: true, force: true });
-			} catch (err) {
-				if (err.code !== "ENOENT") {
-					state.logger?.error(
-						{ err },
-						"Failed to remove partially updated runtime sidecar.",
-					);
-					throw err;
-				}
-			}
-			await fs.promises.rename(runtimeBackupPath, runtimePath);
-		} catch (err) {
-			if (err.code !== "ENOENT") {
-				state.logger?.error(
-					{ err },
-					"Failed to restore original runtime sidecar after update failure.",
-				);
-				throw err;
-			}
-			try {
-				await fs.promises.rm(runtimePath, { recursive: true, force: true });
-			} catch (runtimeErr) {
-				if (runtimeErr.code !== "ENOENT") {
-					state.logger?.error(
-						{ err: runtimeErr },
-						"Failed to clean partially installed runtime sidecar after update failure.",
-					);
-					throw runtimeErr;
-				}
-			}
-		}
-
-		try {
-			await fs.promises.access(backupPath, fs.constants.F_OK);
-		} catch (err) {
-			if (err.code === "ENOENT") {
-				return;
-			}
-			throw err;
-		}
-
-		try {
-			await fs.promises.rm(currentPath, { force: true });
-		} catch (err) {
-			if (err.code !== "ENOENT") {
-				state.logger?.error(
-					{ err },
-					"Failed to remove partially downloaded update.",
-				);
-				throw err;
-			}
-		}
-
-		try {
-			await fs.promises.rename(backupPath, currentPath);
-		} catch (err) {
-			state.logger?.error(
-				{ err },
-				"Failed to restore original executable after update failure.",
+		const backup = `${this.getCurrentExecutablePath()}.oldVersion`;
+		fs.rm(backup, { force: true }, (error) => {
+			if (!error) fs.rm(`${backup}.embedded`, { force: true }, () => {});
+		});
+		if (legacy)
+			fs.rm(
+				`${this.getRuntimeSidecarPath()}.oldVersion`,
+				{ recursive: true, force: true },
+				() => {},
 			);
-			throw err;
-		}
+	},
+	async revertChanges(restoreRuntime) {
+		const result = revertPackagedArtifactsToBackupSync({
+			execPath: this.getCurrentExecutablePath(),
+			restoreRuntime,
+		});
+		if (!result.success) throw result.err ?? new Error(result.reason);
 	},
 
 	async fetchLatestVersion(channel = this.channel) {
@@ -422,7 +358,7 @@ const updater = {
 
 	async stageReleaseArtifacts(
 		versionTag,
-		{ channel = this.getChannelForVersion(versionTag), executable = true } = {},
+		{ channel = this.getChannelForVersion(versionTag) } = {},
 	) {
 		const plan = await this.resolveReleaseAssetPlan(versionTag, channel);
 		const directory = await fs.promises.mkdtemp(
@@ -435,9 +371,10 @@ const updater = {
 			runtimeArchivePath: null,
 		};
 		try {
-			const descriptors = executable
-				? [plan.executable, plan.runtime]
-				: [plan.runtime];
+			const descriptors =
+				plan.runtimeMode === "embedded"
+					? [plan.executable]
+					: [plan.executable, plan.runtime];
 			for (const descriptor of descriptors) {
 				const filePath = path.join(directory, descriptor.name);
 				const downloaded = await this.downloadReleaseAsset(
@@ -467,6 +404,7 @@ const updater = {
 			path.join(os.tmpdir(), "wa2dc-runtime-install-"),
 		);
 		try {
+			const tar = await import("tar");
 			await tar.extract({
 				cwd: tempRoot,
 				file: archivePath,
@@ -482,83 +420,6 @@ const updater = {
 			await movePathWithCrossDeviceFallback(extractedRuntimePath, runtimePath);
 		} finally {
 			await fs.promises.rm(tempRoot, { recursive: true, force: true });
-		}
-	},
-
-	async ensureRuntimeSidecar(versionTag = state.version) {
-		state.runtimeWarning = null;
-		if (!process.pkg) return true;
-		const live = this.getRuntimeSidecarPath();
-		const issue = this.runtimeIssue(live, versionTag);
-		if (!issue) return true;
-
-		const supported =
-			RELEASE_VERSION_PATTERN.test(versionTag) && this.supportsSignedSelfUpdate;
-		const help = supported
-			? "Restart online to retry or install the matching signed runtime beside the executable."
-			: "Install the matching runtime beside the executable.";
-		state.runtimeWarning = `${issue}. ${help} Keep storage/ intact.`;
-		// Smoke builds must prove that the local pair works without downloading anything.
-		if (!supported || process.env.WA2DC_SMOKE_TEST === "1") {
-			state.logger?.warn(state.runtimeWarning);
-			return false;
-		}
-
-		state.logger?.warn(
-			{ issue, versionTag },
-			"Downloading the matching signed runtime. Keep storage/ intact.",
-		);
-		let staged, work;
-		let keepBackup = false;
-		try {
-			staged = await this.stageReleaseArtifacts(versionTag, {
-				channel: this.getChannelForVersion(versionTag),
-				executable: false,
-			});
-			// Stage on the live volume. runtime.oldVersion belongs to executable rollback.
-			work = await fs.promises.mkdtemp(`${live}.repair-`);
-			const candidate = path.join(work, "runtime");
-			const previous = path.join(work, "previous");
-			await this.installRuntimeArchive(staged.runtimeArchivePath, candidate);
-			const invalid = this.runtimeIssue(candidate, versionTag);
-			if (invalid) throw new Error(invalid);
-			let moved = false;
-			try {
-				await fs.promises.rename(live, previous);
-				moved = true;
-			} catch (error) {
-				if (error.code !== "ENOENT") throw error;
-			}
-			try {
-				await fs.promises.rename(candidate, live);
-			} catch (error) {
-				if (moved) {
-					keepBackup = true;
-					await fs.promises.rename(previous, live);
-					keepBackup = false;
-				}
-				throw error;
-			}
-			state.runtimeWarning = null;
-			state.logger?.info(
-				{ versionTag },
-				"Installed and verified the matching packaged runtime.",
-			);
-			return true;
-		} catch (err) {
-			state.logger?.warn(
-				{ err, versionTag, backup: keepBackup ? work : undefined },
-				"Runtime repair failed. Continuing with available features. " +
-					state.runtimeWarning,
-			);
-			return false;
-		} finally {
-			for (const dir of [staged?.directory, !keepBackup && work]) {
-				if (dir)
-					await fs.promises
-						.rm(dir, { recursive: true, force: true })
-						.catch(() => {});
-			}
 		}
 	},
 
@@ -624,24 +485,34 @@ const updater = {
 
 		const currExePath = this.getCurrentExecutablePath();
 		let executableBackedUp = false;
+		let restoreRuntime = false;
+		const legacy = Boolean(staged.runtimeArchivePath);
 		try {
 			executableBackedUp = await this.renameOldVersion();
 			if (!executableBackedUp) {
 				throw new Error("current_executable_missing");
 			}
-			await this.backupRuntimeSidecar();
+			const marker = `${currExePath}.oldVersion.embedded`;
+			if (legacy) {
+				restoreRuntime = await this.backupRuntimeSidecar();
+			} else {
+				await fs.promises.writeFile(marker, "embedded\n", {
+					flag: "wx",
+					mode: 0o600,
+				});
+			}
 			await movePathWithCrossDeviceFallback(staged.executablePath, currExePath);
 			if (os.platform() !== "win32") {
 				await fs.promises.chmod(currExePath, 0o755);
 			}
-			await this.installRuntimeArchive(staged.runtimeArchivePath);
+			if (legacy) await this.installRuntimeArchive(staged.runtimeArchivePath);
 		} catch (err) {
 			state.logger?.error(
 				{ err },
 				"Failed to install the verified update. Reverting back.",
 			);
 			if (executableBackedUp) {
-				await this.revertChanges().catch((revertErr) =>
+				await this.revertChanges(restoreRuntime).catch((revertErr) =>
 					state.logger?.error({ err: revertErr }, "Update rollback failed."),
 				);
 			}
@@ -651,7 +522,7 @@ const updater = {
 				.rm(staged.directory, { recursive: true, force: true })
 				.catch(() => {});
 		}
-		this.cleanOldVersion();
+		this.cleanOldVersion(restoreRuntime);
 		return true;
 	},
 
@@ -700,7 +571,7 @@ const updater = {
 		const channel = this.channel;
 		const canSelfUpdate = !this.isNode && this.supportsSignedSelfUpdate;
 
-		this.cleanOldVersion();
+		if (canSelfUpdate) this.cleanOldVersion();
 		const newVer = await this.fetchLatestVersion(channel);
 		if (newVer === null) {
 			state.logger?.error("Something went wrong with auto-update.");

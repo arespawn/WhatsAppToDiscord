@@ -53,17 +53,15 @@ Working-directory artifacts:
 - `crash-report.pending-*.txt`: private, uniquely written or atomically claimed crash reports; consecutive failures remain separate, successful delivery removes only its owned spool file, and failed delivery retains it for startup recovery
 - `restart.flag`: JSON restart request consumed and removed by `src/runner.js`
 
-Packaged-install artifacts beside the executable:
+Packaged installations store disposable, versioned dependency trees in the [platform cache](../configuration.md#media-tooling). Each directory key includes the platform, CPU, Node module ABI and inventory digest. On Unix, directories must be owned by the account and private (`0700`), with regular files at `0600`. Windows uses the account’s filesystem permissions. No user state belongs in the cache. Installation and repair use private `.install-*` directories and move damaged trees aside locally before replacement.
 
-- `runtime/` contains the media packages. The `wa2dc` field in its `package.json` records the release, platform, CPU architecture and exact package versions.
-- `runtime.repair-*/` temporarily holds the verified replacement and the previous runtime during automatic repair. Startup removes it after success or a successful restore. If restoration fails, the warning identifies the retained directory containing `previous/`. Repair leaves the update rollback pair alone.
-- `${executable}.oldVersion`: previous executable retained for rollback
-- `runtime.oldVersion/`: matching sidecar backup retained for rollback
+A temporary PID file per running worker protects active cache directories. On startup, WA2DC can remove inactive copies for the same platform and architecture after 30 days. It keeps the most recently used alternative for rollback.
+
+Beside the executable, `.oldVersion` retains the previous binary and `.oldVersion.embedded` identifies backups that carry their own libraries. These backups ignore stale `runtime.oldVersion/` folders. Older installations can retain a paired `runtime.oldVersion/` for rollback. After verification, startup removes an adjacent `runtime/` only when its sole file is the exact compatibility marker for that release and platform. User folders and full legacy installations are left alone.
 
 Update archives and extraction directories are created under the operating-system temporary directory and cleaned on success/failure paths.
 WhatsApp attachments bound for Discord are also staged under the operating-system temporary directory before upload. Each upload batch gets a private directory; files remain only through Discord retries and are removed on success, fallback, failure, or graceful shutdown.
 Outbound newsletter media uses temporary raw upload files, removed after upload success or failure. Baileys keeps upload handles in memory in a weak map keyed by the uploaded payload. Reuse requires matching upload paths. Handles are never persisted.
-Runtime sidecar archives contain only relative symbolic links that resolve inside `runtime/`; cross-filesystem installation preserves those links when moving the extracted sidecar beside the executable.
 
 Changing the location, lifecycle, format, or meaning of any artifact requires updates here and in public configuration/troubleshooting docs.
 
@@ -79,7 +77,7 @@ On non-Windows platforms, code explicitly enforces:
 - temporary WhatsApp-to-Discord upload directories: `0700`
 - temporary WhatsApp-to-Discord upload files: `0600`
 
-Do not generalize those guarantees to `.env`, SQLite WAL/SHM sidecars, logs, restart flags, packaged sidecars, or rollback files. Those artifacts follow their creation API and process umask unless separately protected. Treat them as sensitive and recommend restrictive host permissions without claiming WA2DC enforces them.
+Do not generalize those guarantees to `.env`, SQLite WAL/SHM sidecars, logs, restart flags, legacy runtime backups, or rollback files. Those artifacts follow their creation API and process umask unless separately protected. Treat them as sensitive and recommend restrictive host permissions without claiming WA2DC enforces them.
 
 WA2DC does not create or chmod `.env`. Operators should restrict it to the runtime account, for example `chmod 600 .env` on Unix-like systems.
 

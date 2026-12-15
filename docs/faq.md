@@ -24,7 +24,7 @@ The pinned Baileys release can receive incomplete or pre-auth pairing notificati
 
 ### The updated build rolls back after startup crashes
 
-Packaged updates are validated for 120 seconds. Two nonzero exits in that window trigger automatic restoration of the previous executable and runtime sidecar. Inspect the WhatsApp startup memory probes in `terminal.log`. As a temporary diagnostic, try `WA2DC_WHATSAPP_BROWSER=macos-chrome` or `baileys`, understanding that a profile change may require fresh pairing.
+Packaged updates are validated for 120 seconds. Two nonzero exits in that window trigger automatic restoration of the previous executable and any matching legacy runtime. Inspect the WhatsApp startup memory probes in `terminal.log`. As a temporary diagnostic, try `WA2DC_WHATSAPP_BROWSER=macos-chrome` or `baileys`, understanding that a profile change may require fresh pairing.
 
 ### WhatsApp repeatedly disconnects
 
@@ -96,11 +96,11 @@ If the converted GIF exceeds Discord's upload limit, WA2DC also keeps the origin
 
 ### A Discord image arrives as a file
 
-WA2DC uses `sharp` to normalize unsupported static images. If the runtime sidecar is missing or the image cannot be decoded safely, it falls back to a document rather than dropping it.
+WA2DC uses `sharp` to normalize unsupported static images. If the library is unavailable or the image cannot be decoded safely, it falls back to a document rather than dropping it.
 
 ### A Discord sticker is not converted
 
-Static and animated conversion depends on packaged runtime modules such as `sharp`, `canvas`, `jsdom`, and `lottie-web`. Keep the packaged `runtime/` sidecar beside the executable or allow signed bootstrap to restore it.
+Static and animated sticker conversion uses `sharp`, `canvas`, `jsdom` and `lottie-web`. For packaged builds, check the [runtime cache](#how-do-i-refresh-the-packaged-runtime) and the startup log.
 
 ### Some WhatsApp stickers fail to download for Discord
 
@@ -138,9 +138,9 @@ Yes, in the 2.7 beta. Enable [voice calls](configuration.md#voice-calls) to answ
 
 ### How do I refresh the packaged runtime?
 
-On a supported packaged installation, restart online. WA2DC checks the runtime beside the executable and automatically installs the matching signed version. If a repair fails, check the startup warning and `/callstatus`. Messaging can continue when only voice dependencies are missing.
+Restart WA2DC. It verifies the [cache](configuration.md#media-tooling) and rebuilds missing or damaged files from the executable without downloading anything. If a warning persists, check disk space, permissions and whether the volume allows loading native libraries. Stop all WA2DC processes before clearing the cache, or point `WA2DC_CACHE_DIR` to another writable location and restart. If necessary, replace the executable with a verified copy.
 
-If an older build keeps an outdated runtime, stop WA2DC and rename `runtime/` to an unused backup name such as `runtime.before-repair/`. Keep `storage/` and `runtime.oldVersion/` intact. Restart online from the same working directory to trigger the download. If that fails, stop the bot and restore the backup or install the [matching runtime archive](setup.md#packaged-binary). With calls enabled, check for **Call engine loaded** in `/callstatus`. No new pairing is required for a runtime replacement.
+Keep `storage/`, your configuration and rollback backups intact. Older releases that still use a separate `runtime/` need their original files for rollback. The tiny compatibility archive on new releases only lets those older updaters complete the upgrade. With calls enabled, check for **Call engine loaded** in `/callstatus`.
 
 ### Why did someone answer but hear nothing?
 
@@ -163,7 +163,7 @@ If you hear dropouts, note which side heard them and when. Check the nearby `aud
 
 ### How are packaged updates rolled back?
 
-`/update` first downloads the complete executable/runtime pair to a private staging directory. It verifies the signed release manifest, size, SHA-256 hash, and RSA signature of each asset before changing the installation. It then keeps the previous executable and matching runtime sidecar when possible. `/rollback` restores them manually; the watchdog also rolls back automatically after an unhealthy updated startup. Docker users should pin or pull an older image tag, and source users should check out an older revision.
+`/update` verifies the signed manifest, platform, file size, SHA-256 digest and executable signature in a private staging directory before replacing the program. Older releases also require a signed runtime archive. `/rollback` restores the previous executable and any matching legacy runtime backup. Docker users can pin a previous image tag. Source users can check out an earlier revision and run `npm ci`.
 
 ### Why can I see an update but no Update button?
 
@@ -175,7 +175,7 @@ In-app self-update is supported for Linux x64, Linux ARM64, macOS Intel, and Win
 
 ### How do I build a binary?
 
-Install Node.js 24.22.1–24.x or 26.12.1 and newer, run `npm ci`, then `npm run build:bin`. Output is written to `build/`, including the executable and `runtime/` sidecar. `npm run build:bin:smoke` also runs the packaged smoke test. Full packaging constraints live in [Testing and Release](dev/testing-and-release.md).
+Install Node.js 24.22.1–24.x or 26.12.1 and newer, run `npm ci`, then `npm run build:bin`. Copy the executable from `build/`. `npm run build:bin:smoke` tests a standalone copy. See [Testing and Release](dev/testing-and-release.md).
 
 ### Can callers leave a message?
 

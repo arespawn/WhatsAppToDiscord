@@ -17,6 +17,7 @@ import {
 } from "./crashReportQueue.js";
 import discordHandler from "./discordHandler.js";
 import { cleanupActiveWhatsAppDiscordMediaStaging } from "./internal/whatsappDiscordMediaStaging.js";
+import { removeLegacyMarker } from "./legacyRuntime.js";
 import { resolveLogLevel } from "./logLevel.js";
 import { shouldIgnoreProcessError } from "./processErrors.js";
 import {
@@ -25,6 +26,7 @@ import {
 	getProcessReportFileName,
 	isShutdownEvent,
 } from "./processExitReporting.js";
+import { initializeRuntime } from "./runtimeCache.js";
 import {
 	createPersistenceShutdownGate,
 	createWorkerShutdownController,
@@ -229,9 +231,23 @@ suppressSecretBearingDependencyConsoleLogs();
 	state.logger.info("Starting");
 
 	if (process.pkg) {
-		const ready = await utils.updater.ensureRuntimeSidecar(version);
-		if (isSmokeTest && !ready) throw new Error(state.runtimeWarning);
-		if (ready) state.logger.info("Packaged runtime and voice engine verified.");
+		try {
+			initializeRuntime(version);
+			try {
+				removeLegacyMarker(version);
+			} catch (err) {
+				state.logger.warn(
+					{ err },
+					"Could not remove the legacy update marker.",
+				);
+			}
+			state.logger.info("Packaged runtime and voice engine verified.");
+		} catch (error) {
+			if (isSmokeTest) throw error;
+			state.runtimeWarning =
+				"Packaged media or calling features may be unavailable. Check WA2DC_CACHE_DIR permissions and disk space or replace the executable. Keep storage/ intact.";
+			state.logger.warn({ err: error }, state.runtimeWarning);
+		}
 		if (isSmokeTest) {
 			await checkRelayOffer(loadVoiceRuntime().transport);
 			state.logger.info("Packaged relay offer verified offline.");

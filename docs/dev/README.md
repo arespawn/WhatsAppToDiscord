@@ -12,7 +12,7 @@ This directory is the canonical maintenance reference. `AGENTS.md` remains a sho
 - `storage-and-side-effects.md`: SQLite schema responsibilities, runtime files, lifetimes, and explicit permission enforcement
 - `bridge-constraints.md`: routing, identity, anti-loop, thread, newsletter, and transport constraints
 - `change-playbooks.md`: safe command, setting, persistence, and documentation changes
-- `testing-and-release.md`: validation, CI, bundling, packaged sidecars, and release invariants
+- `testing-and-release.md`: validation, CI, bundling, embedded dependencies, and release invariants
 - `security-and-privacy.md`: secret, log, network, local-server, and authorization boundaries
 
 ## Maintenance policy

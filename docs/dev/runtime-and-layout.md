@@ -55,7 +55,7 @@ Persistence and routing:
 
 Transports and normalization:
 
-- `src/discordHandler.js`: Discord client, slash commands, channel/thread routing, and Discord-side events
+- `src/discordHandler.js`: Discord client and event wiring. `src/discord/` owns per-client message caches, delivery, forwarding, typing, interactions and grouped slash commands.
 - `src/whatsappHandler.js`: Baileys socket, WhatsApp-side events, pairing profiles, and bridge dispatch
 - `src/clientFactories.js`: Discord/Baileys client construction, version selection, and injectable test overrides
 - `src/whatsappResync.js`: lightweight contact/participating-group refresh

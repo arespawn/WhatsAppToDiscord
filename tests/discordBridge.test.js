@@ -21,6 +21,20 @@ const restoreObject = (target, snapshot) => {
 	});
 	Object.assign(target, snapshot);
 };
+class FakeDiscordClient extends EventEmitter {
+	constructor() {
+		super();
+		this.user = { id: "bot-1" };
+		this.loginCalls = [];
+	}
+
+	async login(token) {
+		this.loginCalls.push(token);
+		queueMicrotask(() => this.emit("clientReady"));
+		return this;
+	}
+}
+
 const waitFor = async (
 	predicate,
 	{ timeoutMs = 1000, intervalMs = 5 } = {},
@@ -77,19 +91,6 @@ test("Discord typing updates WhatsApp presence", async () => {
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "123@jid";
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.loginCalls = [];
-			}
-
-			async login(token) {
-				this.loginCalls.push(token);
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -158,18 +159,6 @@ test("oneWay gating blocks WhatsApp -> Discord forwards in discordHandler", asyn
 			getOrCreateCalls.push(jid);
 			return { send: async () => {} };
 		};
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -267,18 +256,6 @@ test("WhatsApp call notification send failures do not crash discordHandler", asy
 		};
 		process.once("unhandledRejection", onUnhandled);
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler("wa-call-send-failure");
@@ -357,18 +334,6 @@ test("WhatsApp view once media is sent to Discord as a spoiler attachment", asyn
 				channel: { type: discordJs.ChannelType.GuildText },
 			};
 		};
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -481,18 +446,6 @@ test("WhatsApp spoiler files are uploaded to Discord with spoiler filenames", as
 			};
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -592,18 +545,6 @@ test("WhatsApp newsletter reactions resolve Discord message via value-side mappi
 			};
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -680,18 +621,6 @@ test("WhatsApp sender platform suffix appends to mirrored Discord messages", asy
 				channel: { type: discordJs.ChannelType.GuildText },
 			};
 		};
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -771,18 +700,6 @@ test("WhatsApp @all payload allows Discord @everyone mention", async () => {
 				channel: { type: discordJs.ChannelType.GuildText },
 			};
 		};
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -873,18 +790,6 @@ test("Discord messageDelete emits discordDelete for bridged messages", async () 
 		const waEv = new EventEmitter();
 		waEv.on("discordDelete", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -977,18 +882,6 @@ test("Discord messageDelete in newsletter channels notifies manual WhatsApp dele
 		const waEv = new EventEmitter();
 		waEv.on("discordDelete", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -1087,18 +980,6 @@ test("Discord messageDelete in newsletter channels does not wait for server_id m
 		waEv.on("discordDelete", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -1177,18 +1058,6 @@ test("Discord newsletter deletes clear local mappings and skip WhatsApp delete",
 		waEv.on("discordDelete", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -1264,18 +1133,6 @@ test("Discord pin system messages are not forwarded to WhatsApp", async () => {
 		waEv.on("discordMessage", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 
@@ -1337,18 +1194,6 @@ test("Discord raw forward metadata is emitted in discordMessage payload", async 
 		const waEv = new EventEmitter();
 		waEv.on("discordMessage", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -1499,18 +1344,6 @@ test("WhatsApp forwarded message includes bridged source channel and jump link w
 			};
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -1615,18 +1448,6 @@ test("WhatsApp forwarded message without resolvable source keeps clean forwarded
 			};
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler("wa-forwarded-no-source");
@@ -1725,18 +1546,6 @@ test("WhatsApp forwarded message links source channel when quote sourceJid is br
 				url: `https://discord.com/channels/guild/target-channel/dc-${sent.length}`,
 			};
 		};
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -1847,18 +1656,6 @@ test("WhatsApp forwarded message links source channel when quote sourceJid resol
 			};
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler(
@@ -1936,18 +1733,6 @@ test("Discord bot messages can be blocked from forwarding to WhatsApp", async ()
 		const waEv = new EventEmitter();
 		waEv.on("discordMessage", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -2045,18 +1830,6 @@ test("Discord broadcast/crosspost webhooks require redirectannouncements when re
 		waEv.on("discordMessage", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 
@@ -2148,18 +1921,6 @@ test("Unbridged bot deletes do not spam errors when redirectBots is disabled", a
 		const waEv = new EventEmitter();
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 
@@ -2224,18 +1985,6 @@ test("Discord messageUpdate emits discordEdit for bridged messages", async () =>
 		const waEv = new EventEmitter();
 		waEv.on("discordEdit", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
@@ -2347,18 +2096,6 @@ test("Discord pin changes sync to WhatsApp via waClient.sendMessage", async () =
 			},
 		};
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler("pin");
@@ -2436,18 +2173,6 @@ test("Discord reactions emit discordReaction towards WhatsApp", async () => {
 		waEv.on("discordReaction", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv };
 
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
-
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });
 		const discordHandler = await importDiscordHandler("reaction");
@@ -2517,18 +2242,6 @@ test("Discord newsletter reactions require a mapped server_id before emitting", 
 		const waEv = new EventEmitter();
 		waEv.on("discordReaction", (payload) => waEvents.push(payload));
 		state.waClient = { ev: waEv, user: { id: "bridge@s.whatsapp.net" } };
-
-		class FakeDiscordClient extends EventEmitter {
-			constructor() {
-				super();
-				this.user = { id: "bot-1" };
-			}
-
-			async login() {
-				queueMicrotask(() => this.emit("clientReady"));
-				return this;
-			}
-		}
 
 		const fakeClient = new FakeDiscordClient();
 		setClientFactoryOverrides({ createDiscordClient: () => fakeClient });

@@ -6,7 +6,7 @@
 	"main": "src/runner.js",
 	"scripts": {
 		"start": "node src/runner.js",
-		"postinstall": "node scripts/patchBaileysAndroidBrowser.js",
+		"postinstall": "node scripts/patchBaileys.js",
 		"docs": "npx -y docsify-cli@4.4.4 serve docs",
 		"docs:check": "node --test tests/docs.test.js",
 		"bundle": "node scripts/buildPkgBundle.js --esm",

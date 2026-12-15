@@ -6,5 +6,5 @@
 !src/**
 !scripts/
 !scripts/docker-entrypoint.sh
-!scripts/patchBaileysAndroidBrowser.js
+!scripts/patchBaileys.js
 **/* 2.js

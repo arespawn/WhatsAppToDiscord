@@ -86,7 +86,7 @@ test("Discord typing updates WhatsApp presence", async () => {
 
 			async login(token) {
 				this.loginCalls.push(token);
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -166,7 +166,7 @@ test("oneWay gating blocks WhatsApp -> Discord forwards in discordHandler", asyn
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -274,7 +274,7 @@ test("WhatsApp call notification send failures do not crash discordHandler", asy
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -365,7 +365,7 @@ test("WhatsApp view once media is sent to Discord as a spoiler attachment", asyn
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -488,7 +488,7 @@ test("WhatsApp spoiler files are uploaded to Discord with spoiler filenames", as
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -599,7 +599,7 @@ test("WhatsApp newsletter reactions resolve Discord message via value-side mappi
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -688,7 +688,7 @@ test("WhatsApp sender platform suffix appends to mirrored Discord messages", asy
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -779,7 +779,7 @@ test("WhatsApp @all payload allows Discord @everyone mention", async () => {
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -881,7 +881,7 @@ test("Discord messageDelete emits discordDelete for bridged messages", async () 
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -985,7 +985,7 @@ test("Discord messageDelete in newsletter channels notifies manual WhatsApp dele
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1094,7 +1094,7 @@ test("Discord messageDelete in newsletter channels does not wait for server_id m
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1184,7 +1184,7 @@ test("Discord newsletter deletes clear local mappings and skip WhatsApp delete",
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1271,7 +1271,7 @@ test("Discord pin system messages are not forwarded to WhatsApp", async () => {
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1345,7 +1345,7 @@ test("Discord raw forward metadata is emitted in discordMessage payload", async 
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1506,7 +1506,7 @@ test("WhatsApp forwarded message includes bridged source channel and jump link w
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1622,7 +1622,7 @@ test("WhatsApp forwarded message without resolvable source keeps clean forwarded
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1733,7 +1733,7 @@ test("WhatsApp forwarded message links source channel when quote sourceJid is br
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1854,7 +1854,7 @@ test("WhatsApp forwarded message links source channel when quote sourceJid resol
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -1944,7 +1944,7 @@ test("Discord bot messages can be blocked from forwarding to WhatsApp", async ()
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2052,7 +2052,7 @@ test("Discord broadcast/crosspost webhooks require redirectannouncements when re
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2155,7 +2155,7 @@ test("Unbridged bot deletes do not spam errors when redirectBots is disabled", a
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2232,7 +2232,7 @@ test("Discord messageUpdate emits discordEdit for bridged messages", async () =>
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2354,7 +2354,7 @@ test("Discord pin changes sync to WhatsApp via waClient.sendMessage", async () =
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2443,7 +2443,7 @@ test("Discord reactions emit discordReaction towards WhatsApp", async () => {
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}
@@ -2525,7 +2525,7 @@ test("Discord newsletter reactions require a mapped server_id before emitting", 
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}

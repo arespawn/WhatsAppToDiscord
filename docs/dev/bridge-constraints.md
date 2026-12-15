@@ -40,6 +40,10 @@ Every new message/event flow must preserve:
 
 Managed forum hosts are selected by configured name and a bot-owner marker in the forum topic. Separate WA2DC bot users must not silently share a managed host. Only forum threads are supported bridge thread targets; raw threads under text channels are rejected.
 
+## Discord startup
+
+Register commands, cache the control channel and recover tracked voice rooms on Discord.js clientReady. Subscribe once, as v14 also emits the deprecated ready event. The client and stored webhooks use the same explicit REST agent.
+
 ## Mentions and Discord limits
 
 - Partition long Discord output with `utils.discord.partitionText(...)`; Discord messages are limited to 2,000 characters.

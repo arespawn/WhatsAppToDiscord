@@ -325,7 +325,7 @@ const setup = {
 			const client = createDiscordClient({
 				intents: [GatewayIntentBits.Guilds],
 			});
-			client.once("ready", () => {
+			client.once(discordJs.Events.ClientReady, () => {
 				state.logger?.info(
 					`Invite the bot using the following link: ${buildInviteLink(client.user.id)}`,
 				);

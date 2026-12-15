@@ -140,7 +140,7 @@ test("a ten-image album and surrounding text map without waiting for announcemen
 			}
 
 			async login() {
-				queueMicrotask(() => this.emit("ready"));
+				queueMicrotask(() => this.emit("clientReady"));
 				return this;
 			}
 		}

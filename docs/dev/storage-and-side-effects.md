@@ -18,9 +18,9 @@ Table responsibilities:
 
 - `meta`: storage/encryption metadata
 - `app_state`: JSON/text values for settings, chat links, contact names, recent message mappings, and last timestamp
-- `auth_creds`: the single serialized Baileys credential record
+- `auth_creds`: the single serialized Baileys credential record, including binary edge routing information when present
 - `auth_keys`: serialized Baileys Signal/auth namespaces keyed by logical filename, including 7.2 message secrets. The adapter lists logical IDs for session and secret cleanup without reading their values.
-- `message_store`: TTL-cached message payloads used by edits, polls, pins, newsletter flows, and related lookups
+- `message_store`: TTL-cached message payloads used by edits, polls, pins, original Status key lookups and newsletter sends (also indexed by server ID when resolved)
 
 `CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/setavatar` and `/resetavatar`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
 
@@ -62,7 +62,7 @@ Packaged-install artifacts beside the executable:
 
 Update archives and extraction directories are created under the operating-system temporary directory and cleaned on success/failure paths.
 WhatsApp attachments bound for Discord are also staged under the operating-system temporary directory before upload. Each upload batch gets a private directory; files remain only through Discord retries and are removed on success, fallback, failure, or graceful shutdown.
-Outbound newsletter media uses temporary raw upload files, removed after upload success or failure. Upload handles stay in memory for at most ten minutes of reuse, capped at 256 entries; they are never persisted.
+Outbound newsletter media uses temporary raw upload files, removed after upload success or failure. Baileys keeps upload handles in memory in a weak map keyed by the uploaded payload. Reuse requires matching upload paths. Handles are never persisted.
 Runtime sidecar archives contain only relative symbolic links that resolve inside `runtime/`; cross-filesystem installation preserves those links when moving the extracted sidecar beside the executable.
 
 Changing the location, lifecycle, format, or meaning of any artifact requires updates here and in public configuration/troubleshooting docs.

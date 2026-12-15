@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DEFAULT_CONNECTION_CONFIG } from "baileys";
+import { makeSocket } from "baileys/lib/Socket/socket.js";
 import useSQLiteAuthState from "../src/auth/sqliteAuthState.js";
 import sqliteStore from "../src/persistence/sqliteStore.js";
 import storage from "../src/storage.js";
@@ -79,11 +81,33 @@ test("SQLite auth state persists creds via saveCreds", async () => {
 		const first = await useSQLiteAuthState();
 		first.state.creds.registered = true;
 		first.state.creds.accountSyncCounter = 9;
+		first.state.creds.routingInfo = Buffer.from([255, 254, 253]);
 		await first.saveCreds();
 
 		const second = await useSQLiteAuthState();
 		assert.equal(second.state.creds.registered, true);
 		assert.equal(second.state.creds.accountSyncCounter, 9);
+		for (const url of [
+			DEFAULT_CONNECTION_CONFIG.waWebSocketUrl,
+			"wss://custom.example/ws/chat",
+		]) {
+			const socket = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				waWebSocketUrl: url,
+				autoConnect: false,
+				auth: second.state,
+			});
+			try {
+				assert.equal(
+					socket.ws.url.searchParams.get("ED"),
+					String(url).includes("custom.example")
+						? null
+						: first.state.creds.routingInfo.toString("base64url"),
+				);
+			} finally {
+				await socket.destroy();
+			}
+		}
 	});
 });
 

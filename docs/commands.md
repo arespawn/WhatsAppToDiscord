@@ -74,7 +74,11 @@ Usage: `/setpinduration duration:<24h|7d|30d>`
 
 ## Newsletters
 
-Newsletter commands accept a `jid` when shown. If it is omitted, the current Discord target must already be linked to a newsletter. Regular messages use the normal bridge; Discord-side newsletter edits and deletes are not sent to WhatsApp. Perform those actions in the WhatsApp phone app.
+Newsletter commands accept a `jid` when shown. If it is omitted, the current Discord target must already be linked to a newsletter. Edit and delete newsletter posts in WhatsApp on your phone.
+
+Links can appear as preview cards. If a preview is unavailable, the text still goes through. Reply to a post in the same newsletter to quote it. Image and video links sent by `/newsletterurlfallback` stay plain.
+
+Reactions need the post ID from WhatsApp. If it hasn’t arrived yet, wait a moment and try again. If WhatsApp rejects the post or reaction, WA2DC lets you know in Discord.
 
 ### `/newslettercreate`
 
@@ -455,6 +459,8 @@ Usage: `/publishing enabled:<true|false>`
 ### `/changenotifications`
 
 Toggle profile/status change alerts and WhatsApp Status mirroring into the linked `status@broadcast` target.
+
+When mirroring is enabled and the chat allows sending to WhatsApp, you can add or remove a Discord reaction on a mirrored Status. If WA2DC can no longer verify who posted it, react in WhatsApp instead.
 
 Usage: `/changenotifications enabled:<true|false>`
 

@@ -5547,6 +5547,13 @@ const whatsapp = {
 		if (!channelId || !messageId) return null;
 		const normalizedChatJid = this.formatJid(jid);
 		if (!normalizedChatJid) return null;
+		// The fallback quote below synthesizes a key from the destination.
+		// Verify the reference first so a different chat cannot appear local.
+		if (
+			normalizedChatJid.endsWith("@newsletter") &&
+			!discord.channelIdToJids(channelId).includes(normalizedChatJid)
+		)
+			return null;
 
 		try {
 			const channel = await message.client.channels.fetch(channelId);

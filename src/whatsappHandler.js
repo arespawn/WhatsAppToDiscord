@@ -32,6 +32,7 @@ import groupMetadataCache from "./groupMetadataCache.js";
 import { createGroupRefreshScheduler } from "./groupMetadataRefresh.js";
 import { getImageSharp } from "./imageLibs.js";
 import { createAudioSendContentNormalizer } from "./internal/audioSendNormalization.js";
+import { directUser } from "./internal/directUser.js";
 import { createStickerSendContentNormalizer } from "./internal/stickerSendNormalization.js";
 import messageStore from "./messageStore.js";
 import {
@@ -44,6 +45,7 @@ import {
 	noteNewsletterAckError,
 	noteNewsletterMessageDebug,
 	notePendingNewsletterSend,
+	resolveNewsletterAckWaiters,
 	resolvePendingNewsletterSend,
 	waitForNewsletterAckError,
 	waitForNewsletterServerId,
@@ -279,7 +281,7 @@ export const isPartialUnregisteredWhatsAppAuth = (creds = {}) => {
 	}
 	return Boolean(creds.me || creds.account);
 };
-const getDisconnectStatusCode = (error) =>
+const getBaileysStatusCode = (error) =>
 	typeof error?.output?.statusCode === "number"
 		? error.output.statusCode
 		: typeof error?.statusCode === "number"
@@ -290,7 +292,7 @@ const shouldResetPartialWhatsAppAuth = ({ creds, error } = {}) => {
 	if (!isPartialUnregisteredWhatsAppAuth(creds)) {
 		return false;
 	}
-	const statusCode = getDisconnectStatusCode(error);
+	const statusCode = getBaileysStatusCode(error);
 	if (
 		statusCode === DisconnectReason.loggedOut ||
 		statusCode === DisconnectReason.badSession ||
@@ -619,11 +621,8 @@ const normalizeSendJid = (jid) => utils.whatsapp.formatJid(jid) || jid;
 const NEWSLETTER_SERVER_ID_WAIT_WITHOUT_PENDING_MS = 300;
 const NEWSLETTER_SERVER_ID_FETCH_FALLBACK_COUNT = 30;
 const NEWSLETTER_SERVER_ID_FETCH_WINDOW_SECONDS = 12 * 60;
-const NEWSLETTER_SERVER_ID_FETCH_FALLBACK_WINDOW_SECONDS = 3 * 60;
 const NEWSLETTER_SUBSCRIPTION_DEFAULT_TTL_MS = 15 * 60 * 1000;
 const NEWSLETTER_SUBSCRIPTION_RETRY_TTL_MS = 2 * 60 * 1000;
-const NEWSLETTER_MEDIA_STANZA_DEBUG_TTL_MS = 5 * 60 * 1000;
-const NEWSLETTER_MEDIA_STANZA_DEBUG_MAX = 256;
 const NEWSLETTER_IMAGE_NORMALIZATION_MAX_BYTES = 25 * 1024 * 1024;
 const NEWSLETTER_IMAGE_JPEG_MIME_TYPES = new Set(["image/jpeg", "image/jpg"]);
 const WHATSAPP_MEDIA_ALBUM_MAX_ITEMS = 10;
@@ -645,7 +644,6 @@ const WHATSAPP_PREFER_PNG_NORMALIZATION_MIME_TYPES = new Set([
 	"image/tiff",
 ]);
 const newsletterLiveUpdatesExpiresAt = new Map();
-const newsletterMediaStanzaDebug = new Map();
 const DISCORD_ATTACHMENT_MIME_BY_EXTENSION = {
 	gif: "image/gif",
 	jpg: "image/jpeg",
@@ -777,21 +775,6 @@ const getByteLength = (value) => {
 		return value.data.length;
 	}
 	return 0;
-};
-
-const parseUrlHostForDebug = (value = "") => {
-	if (typeof value !== "string" || !value) return null;
-	try {
-		return new URL(value).host || null;
-	} catch {
-		return null;
-	}
-};
-
-const truncateForDebug = (value = "", max = 80) => {
-	if (typeof value !== "string" || !value) return null;
-	if (value.length <= max) return value;
-	return `${value.slice(0, max)}...`;
 };
 
 const toBufferIfPresent = (value) => {
@@ -933,64 +916,21 @@ const findNewsletterServerIdFromFetchedMessages = ({
 	const pendingTimestamp = toIntegerOrNull(
 		Math.floor((pending?.timestamp || 0) / 1000),
 	);
-	const nowTs = Math.floor(Date.now() / 1000);
-	const anchorTs = pendingTimestamp || nowTs;
-
-	const recentMessages = messages.filter((entry) => {
-		const ts = toIntegerOrNull(entry?.timestamp);
-		if (!ts) return true;
-		return Math.abs(ts - anchorTs) <= NEWSLETTER_SERVER_ID_FETCH_WINDOW_SECONDS;
-	});
-	const pool = recentMessages.length ? recentMessages : messages;
-
-	if (pendingType && pendingText) {
-		const exact = pool.find(
-			(entry) => entry.type === pendingType && entry.text === pendingText,
+	// A nearby timestamp or a matching media type alone could point at a
+	// different post. Only recover an unambiguous text or caption match.
+	if (!pendingText) return null;
+	const matches = messages.filter((entry) => {
+		const ts = toIntegerOrNull(entry.timestamp);
+		return (
+			entry.text === pendingText &&
+			(!pendingType || entry.type === pendingType) &&
+			(!ts ||
+				!pendingTimestamp ||
+				Math.abs(ts - pendingTimestamp) <=
+					NEWSLETTER_SERVER_ID_FETCH_WINDOW_SECONDS)
 		);
-		if (exact?.id) return exact.id;
-	}
-	if (pendingText) {
-		const byText = pool.find((entry) => entry.text === pendingText);
-		if (byText?.id) return byText.id;
-	}
-	if (pendingType && pendingTimestamp) {
-		const typed = pool
-			.filter(
-				(entry) =>
-					entry.type === pendingType && toIntegerOrNull(entry.timestamp),
-			)
-			.sort(
-				(a, b) =>
-					Math.abs(toIntegerOrNull(a.timestamp) - pendingTimestamp) -
-					Math.abs(toIntegerOrNull(b.timestamp) - pendingTimestamp),
-			);
-		const typedBest = typed[0];
-		if (
-			typedBest?.id &&
-			Math.abs(toIntegerOrNull(typedBest.timestamp) - pendingTimestamp) <=
-				NEWSLETTER_SERVER_ID_FETCH_FALLBACK_WINDOW_SECONDS
-		) {
-			return typedBest.id;
-		}
-	}
-	if (pendingTimestamp) {
-		const byTime = pool
-			.filter((entry) => toIntegerOrNull(entry.timestamp))
-			.sort(
-				(a, b) =>
-					Math.abs(toIntegerOrNull(a.timestamp) - pendingTimestamp) -
-					Math.abs(toIntegerOrNull(b.timestamp) - pendingTimestamp),
-			);
-		const closest = byTime[0];
-		if (
-			closest?.id &&
-			Math.abs(toIntegerOrNull(closest.timestamp) - pendingTimestamp) <=
-				NEWSLETTER_SERVER_ID_FETCH_FALLBACK_WINDOW_SECONDS
-		) {
-			return closest.id;
-		}
-	}
-	return null;
+	});
+	return matches.length === 1 ? matches[0].id : null;
 };
 
 const guessAttachmentExtension = (value = "") => {
@@ -1852,10 +1792,16 @@ const mapNewsletterServerIdFromOutbound = ({ outboundId, serverId }) => {
 	return normalizedServerId;
 };
 
+// A live update for a post already mapped by an ACK must not consume
+// the next pending send. The same number may exist in other newsletters.
+const isMappedNewsletterPost = (jid, id) =>
+	Boolean(state.lastMessages[id] && messageStore.get({ remoteJid: jid, id }));
+
 const mapPendingNewsletterServerId = ({
 	jid,
 	serverId,
 	pending = null,
+	message = null,
 	source = "unknown",
 	updateTimestamp = null,
 } = {}) => {
@@ -1868,12 +1814,14 @@ const mapPendingNewsletterServerId = ({
 		return null;
 	}
 
+	if (!pending && isMappedNewsletterPost(normalizedJid, normalizedServerId))
+		return null;
 	const resolvedPending =
 		pending ||
 		resolvePendingNewsletterSend({
 			jid: normalizedJid,
 			serverId: normalizedServerId,
-			message: null,
+			message,
 		});
 	const mappedDiscordMessageId = normalizeBridgeMessageId(
 		resolvedPending?.discordMessageId,
@@ -1885,11 +1833,24 @@ const mapPendingNewsletterServerId = ({
 		resolvedPending?.outboundId,
 	);
 
+	if (
+		mappedOutboundId === normalizedServerId ||
+		getNewsletterAckError(mappedOutboundId)
+	)
+		return null;
 	state.lastMessages[mappedDiscordMessageId] = normalizedServerId;
 	state.lastMessages[normalizedServerId] = mappedDiscordMessageId;
 	if (mappedOutboundId) {
 		state.lastMessages[mappedOutboundId] = mappedDiscordMessageId;
-		state.lastMessages[mappedDiscordMessageId] = normalizedServerId;
+		const stored = messageStore.get({
+			remoteJid: normalizedJid,
+			id: mappedOutboundId,
+		});
+		if (stored)
+			storeMessage({
+				...stored,
+				key: { ...stored.key, server_id: normalizedServerId },
+			});
 	}
 	state.sentMessages.add(normalizedServerId);
 	clearPendingNewsletterSends({
@@ -2121,7 +2082,11 @@ const parseNewsletterLiveUpdateEntries = (node = {}) => {
 	return results;
 };
 
-const emitNewsletterReactionsFromLiveUpdate = ({ jid, update = {} } = {}) => {
+const emitNewsletterReactionsFromLiveUpdate = ({
+	jid,
+	update = {},
+	echoes,
+} = {}) => {
 	const normalizedJid = normalizeSendJid(jid);
 	if (!isNewsletterJid(normalizedJid)) {
 		return 0;
@@ -2136,11 +2101,6 @@ const emitNewsletterReactionsFromLiveUpdate = ({ jid, update = {} } = {}) => {
 	if (!utils.whatsapp.inWhitelist({ key: { remoteJid: normalizedJid } })) {
 		return 0;
 	}
-	if (state.sentReactions.has(serverId)) {
-		state.sentReactions.delete(serverId);
-		return 0;
-	}
-
 	const reactions = Array.isArray(update?.reactions) ? update.reactions : [];
 	let emittedCount = 0;
 
@@ -2150,6 +2110,15 @@ const emitNewsletterReactionsFromLiveUpdate = ({ jid, update = {} } = {}) => {
 		if (!reactionCode) continue;
 		const reactionCount = toIntegerOrNull(reaction?.count);
 		const removed = reactionCount != null && reactionCount <= 0;
+		if (
+			echoes.consume(
+				normalizedJid,
+				serverId,
+				removed ? "" : reactionCode,
+				"live",
+			)
+		)
+			continue;
 		state.dcClient.emit("whatsappReaction", {
 			id: serverId,
 			jid: normalizedJid,
@@ -2159,7 +2128,11 @@ const emitNewsletterReactionsFromLiveUpdate = ({ jid, update = {} } = {}) => {
 		emittedCount += 1;
 	}
 
-	if (!emittedCount && update?.hasReactionsNode) {
+	if (
+		!reactions.length &&
+		update?.hasReactionsNode &&
+		!echoes.consume(normalizedJid, serverId, "", "live")
+	) {
 		// When live_updates includes <reactions/> with no child reactions,
 		// treat it as a clear signal for tracked newsletter reactions.
 		state.dcClient.emit("whatsappReaction", {
@@ -2673,9 +2646,12 @@ const storeMessage = (message) => {
 	const normalizedKey = {
 		...message.key,
 		remoteJid: utils.whatsapp.formatJid(message.key.remoteJid),
-		participant: utils.whatsapp.formatJid(
-			message.key.participant || message.key.participantAlt,
-		),
+		participant:
+			message.key.remoteJid === "status@broadcast"
+				? directUser(message.key.participant ?? message.key.participantAlt)
+				: utils.whatsapp.formatJid(
+						message.key.participant || message.key.participantAlt,
+					),
 	};
 	const normalizedMessage = { ...message, key: normalizedKey };
 	messageStore.set(normalizedMessage);
@@ -2796,88 +2772,28 @@ const patchSendMessageForLinkPreviews = (client) => {
 		if (!normalizedOptions.logger) {
 			normalizedOptions.logger = state.logger;
 		}
-		const newsletterChat = isNewsletterJid(sendJid);
-		if (newsletterChat) {
-			normalizedOptions.getUrlInfo = undefined;
-		}
-		const needsGeneratedPreview = !newsletterChat && !content?.linkPreview;
-		if (needsGeneratedPreview && !normalizedOptions.getUrlInfo) {
-			normalizedOptions.getUrlInfo = defaultGetUrlInfo;
-		}
+		// Never fall through to Baileys' network fetcher, including after a
+		// failed preview. An explicit undefined also disables attachment previews.
+		normalizedOptions.getUrlInfo =
+			isNewsletterJid(sendJid) ||
+			content?.linkPreview ||
+			Object.hasOwn(normalizedOptions, "getUrlInfo")
+				? undefined
+				: defaultGetUrlInfo;
 		return baseSendMessage(sendJid, content, normalizedOptions);
 	};
 	client.__wa2dcLinkPreviewPatched = true;
 };
 
-const getNewsletterMediaTypeFromMessage = (message) => {
-	if (!message || typeof message !== "object") {
-		return "";
-	}
-	if (message.imageMessage) {
-		return "image";
-	}
-	if (message.videoMessage) {
-		return message.videoMessage.gifPlayback ? "gif" : "video";
-	}
-	if (message.audioMessage) {
-		return message.audioMessage.ptt ? "ptt" : "audio";
-	}
-	if (message.contactMessage) {
-		return "vcard";
-	}
-	if (message.documentMessage) {
-		return "document";
-	}
-	if (message.contactsArrayMessage) {
-		return "contact_array";
-	}
-	if (message.liveLocationMessage) {
-		return "livelocation";
-	}
-	if (message.stickerMessage) {
-		return "sticker";
-	}
-	if (message.listMessage) {
-		return "list";
-	}
-	if (message.listResponseMessage) {
-		return "list_response";
-	}
-	if (message.buttonsResponseMessage) {
-		return "buttons_response";
-	}
-	if (message.orderMessage) {
-		return "order";
-	}
-	if (message.productMessage) {
-		return "product";
-	}
-	if (message.interactiveResponseMessage) {
-		return "native_flow_response";
-	}
-	if (message.groupInviteMessage) {
-		return "group_invite";
-	}
-	return "";
-};
-
 const summarizeNewsletterMediaMessageForDebug = (message = {}) => {
-	const mediaType = getNewsletterMediaTypeFromMessage(message) || "";
-	if (!mediaType) {
-		return null;
-	}
-	const mediaMessage =
-		message.imageMessage ||
-		message.videoMessage ||
-		message.audioMessage ||
-		message.documentMessage ||
-		null;
-	if (!mediaMessage || typeof mediaMessage !== "object") {
-		return {
-			messageType: mediaType,
-			hasMediaMessageObject: false,
-		};
-	}
+	const mediaType = [
+		"imageMessage",
+		"videoMessage",
+		"audioMessage",
+		"documentMessage",
+	].find((type) => message?.[type]);
+	if (!mediaType) return null;
+	const mediaMessage = message[mediaType];
 	const url = typeof mediaMessage.url === "string" ? mediaMessage.url : "";
 	const directPath =
 		typeof mediaMessage.directPath === "string"
@@ -2901,10 +2817,7 @@ const summarizeNewsletterMediaMessageForDebug = (message = {}) => {
 		fileName:
 			typeof mediaMessage.fileName === "string" ? mediaMessage.fileName : null,
 		hasUrl: Boolean(url),
-		urlHost: parseUrlHostForDebug(url),
-		urlPreview: truncateForDebug(url, 120),
 		hasDirectPath: Boolean(directPath),
-		directPathPreview: truncateForDebug(directPath, 120),
 		fileSha256Bytes: getByteLength(mediaMessage.fileSha256),
 		fileEncSha256Bytes: getByteLength(mediaMessage.fileEncSha256),
 		mediaKeyBytes: getByteLength(mediaMessage.mediaKey),
@@ -2914,208 +2827,6 @@ const summarizeNewsletterMediaMessageForDebug = (message = {}) => {
 		gifPlayback: Boolean(mediaMessage.gifPlayback),
 		mediaKeyTimestamp: toIntegerOrNull(mediaMessage.mediaKeyTimestamp),
 	};
-};
-
-const pruneNewsletterMediaStanzaDebug = () => {
-	const cutoff = Date.now() - NEWSLETTER_MEDIA_STANZA_DEBUG_TTL_MS;
-	for (const [outboundId, payload] of newsletterMediaStanzaDebug.entries()) {
-		if (
-			!payload ||
-			typeof payload.timestamp !== "number" ||
-			payload.timestamp < cutoff
-		) {
-			newsletterMediaStanzaDebug.delete(outboundId);
-		}
-	}
-	while (newsletterMediaStanzaDebug.size > NEWSLETTER_MEDIA_STANZA_DEBUG_MAX) {
-		const oldestKey = newsletterMediaStanzaDebug.keys().next().value;
-		if (!oldestKey) break;
-		newsletterMediaStanzaDebug.delete(oldestKey);
-	}
-};
-
-const noteNewsletterMediaStanzaDebug = (outboundId, payload = {}) => {
-	const normalizedOutboundId = normalizeBridgeMessageId(outboundId);
-	if (!normalizedOutboundId) return;
-	pruneNewsletterMediaStanzaDebug();
-	newsletterMediaStanzaDebug.delete(normalizedOutboundId);
-	newsletterMediaStanzaDebug.set(normalizedOutboundId, {
-		...payload,
-		timestamp: Date.now(),
-	});
-};
-
-const getNewsletterMediaStanzaDebug = (outboundId) => {
-	const normalizedOutboundId = normalizeBridgeMessageId(outboundId);
-	if (!normalizedOutboundId) return null;
-	pruneNewsletterMediaStanzaDebug();
-	return newsletterMediaStanzaDebug.get(normalizedOutboundId) || null;
-};
-
-const patchSendNodeForNewsletterMessages = (client) => {
-	if (
-		!client ||
-		client.__wa2dcNewsletterNodePatched ||
-		typeof client.sendNode !== "function"
-	) {
-		return;
-	}
-
-	const baseSendNode = client.sendNode.bind(client);
-	client.sendNode = async (frame) => {
-		try {
-			if (frame?.tag !== "message") {
-				return baseSendNode(frame);
-			}
-			const to =
-				typeof frame?.attrs?.to === "string" ? frame.attrs.to.trim() : "";
-			if (!isNewsletterJid(to)) {
-				return baseSendNode(frame);
-			}
-
-			const outboundId = normalizeBridgeMessageId(frame?.attrs?.id);
-			const needsMediaType =
-				frame?.attrs?.type === "media" && !frame?.attrs?.mediatype;
-			const shouldInspectMedia = frame?.attrs?.type === "media";
-			const contentNodes = Array.isArray(frame?.content) ? frame.content : [];
-			const hasMeta = (predicate) =>
-				contentNodes.some((node) => predicate(node));
-			const needsPollMeta =
-				frame?.attrs?.type === "poll" &&
-				!hasMeta(
-					(node) =>
-						node?.tag === "meta" &&
-						node?.attrs &&
-						typeof node.attrs.polltype === "string",
-				);
-			const needsEventMeta =
-				frame?.attrs?.type === "event" &&
-				!hasMeta(
-					(node) =>
-						node?.tag === "meta" &&
-						node?.attrs &&
-						typeof node.attrs.event_type === "string",
-				);
-			if (
-				!needsMediaType &&
-				!needsPollMeta &&
-				!needsEventMeta &&
-				!shouldInspectMedia
-			) {
-				return baseSendNode(frame);
-			}
-
-			const plaintextNode = contentNodes.find(
-				(node) => node?.tag === "plaintext",
-			);
-			const rawPlaintext = plaintextNode?.content;
-			if (!rawPlaintext) {
-				if (shouldInspectMedia) {
-					state.logger?.warn?.(
-						{
-							jid: to,
-							outboundId,
-							frameType: frame?.attrs?.type || null,
-							frameMediaType: frame?.attrs?.mediatype || null,
-						},
-						"Newsletter media stanza is missing plaintext content",
-					);
-				}
-				return baseSendNode(frame);
-			}
-
-			const plaintextBytes =
-				typeof rawPlaintext === "string"
-					? Buffer.from(rawPlaintext, "binary")
-					: Buffer.from(rawPlaintext);
-			let decoded = null;
-			try {
-				decoded = proto.Message.decode(plaintextBytes);
-			} catch (_err) {
-				decoded = null;
-			}
-			const decodedMessage =
-				decoded && typeof decoded.toJSON === "function"
-					? decoded.toJSON()
-					: decoded;
-			if (!decodedMessage) {
-				if (shouldInspectMedia) {
-					state.logger?.warn?.(
-						{
-							jid: to,
-							outboundId,
-							frameType: frame?.attrs?.type || null,
-							frameMediaType: frame?.attrs?.mediatype || null,
-						},
-						"Failed to decode newsletter media plaintext payload",
-					);
-				}
-				return baseSendNode(frame);
-			}
-
-			let patchedMediaType = null;
-			if (needsMediaType) {
-				const mediatype = getNewsletterMediaTypeFromMessage(decodedMessage);
-				if (mediatype) {
-					frame.attrs.mediatype = mediatype;
-					patchedMediaType = mediatype;
-					plaintextNode.attrs = {
-						...(plaintextNode.attrs || {}),
-						mediatype,
-					};
-				}
-			}
-
-			if (shouldInspectMedia) {
-				const summary = summarizeNewsletterMediaMessageForDebug(decodedMessage);
-				const debugPayload = {
-					jid: to,
-					outboundId,
-					frameType: frame?.attrs?.type || null,
-					frameMediaType: frame?.attrs?.mediatype || null,
-					patchedMediaType,
-					plaintextMediaType: plaintextNode?.attrs?.mediatype || null,
-					contentTags: contentNodes.map((node) => node?.tag).filter(Boolean),
-					...(summary || {}),
-				};
-				if (summary) {
-					noteNewsletterMediaStanzaDebug(outboundId, debugPayload);
-				}
-				state.logger?.info?.(
-					debugPayload,
-					"Prepared newsletter media stanza payload",
-				);
-			}
-
-			if (needsPollMeta) {
-				const hasPollCreation = Boolean(
-					decodedMessage.pollCreationMessage ||
-						decodedMessage.pollCreationMessageV2 ||
-						decodedMessage.pollCreationMessageV3 ||
-						decodedMessage.pollCreationMessageV4,
-				);
-				if (hasPollCreation) {
-					contentNodes.push({ tag: "meta", attrs: { polltype: "creation" } });
-					frame.content = contentNodes;
-				}
-			}
-
-			if (needsEventMeta) {
-				if (decodedMessage.eventMessage) {
-					contentNodes.push({ tag: "meta", attrs: { event_type: "creation" } });
-					frame.content = contentNodes;
-				}
-			}
-		} catch (err) {
-			state.logger?.debug?.(
-				{ err },
-				"Failed to patch newsletter message stanza before send",
-			);
-		}
-		return baseSendNode(frame);
-	};
-
-	client.__wa2dcNewsletterNodePatched = true;
 };
 
 const migrateLegacyChats = async (client) => {
@@ -3145,7 +2856,49 @@ const migrateLegacyChats = async (client) => {
 	}
 };
 
+// Channel post IDs can repeat across newsletters. Each send can come back
+// through both the typed reaction event and the raw live update, even before ACK.
+const createReactionEchoes = () => {
+	const entries = new Map();
+	const keyFor = (jid, id, text) => JSON.stringify([jid, id, text]);
+	return {
+		begin(jid, id, text) {
+			const key = keyFor(jid, id, text);
+			const entry = { expires: Date.now() + 30_000, sources: new Set() };
+			entries.delete(key);
+			entries.set(key, entry);
+			if (entries.size > 256) entries.delete(entries.keys().next().value);
+			return () => {
+				if (entries.get(key) === entry) entries.delete(key);
+			};
+		},
+		consume(jid, id, text, source) {
+			const key = keyFor(jid, id, text);
+			const entry = entries.get(key);
+			if (!entry || entry.expires <= Date.now() || entry.sources.has(source))
+				return false;
+			entry.sources.add(source);
+			if (source === "status" || entry.sources.size === 2) entries.delete(key);
+			return true;
+		},
+	};
+};
+
+const getStatusReactionKey = (id) => {
+	const remoteJid = "status@broadcast";
+	const stored = messageStore.get({ remoteJid, id })?.key;
+	if (stored?.remoteJid !== remoteJid || stored.id !== id) return null;
+	// Never infer ownership from a Discord display name. With no participant,
+	// Baileys routes a self-authored status to our own devices only.
+	if (stored.fromMe === true) return { remoteJid, id, fromMe: true };
+	const participant = directUser(stored.participant);
+	return participant && stored.fromMe === false
+		? { remoteJid, id, fromMe: false, participant }
+		: null;
+};
+
 const connectToWhatsApp = async (retry = 1) => {
+	const echoes = createReactionEchoes();
 	const controlChannel = await utils.discord
 		.getControlChannel()
 		.catch(() => null);
@@ -3221,7 +2974,6 @@ const connectToWhatsApp = async (retry = 1) => {
 	};
 	client.contacts = state.contacts;
 	patchSendMessageForLinkPreviews(client);
-	patchSendNodeForNewsletterMessages(client);
 	patchGroupMetadataForCache(client);
 	const groupRefreshScheduler = createGroupRefreshScheduler({
 		refreshFn: (jid) => refreshGroupMetadata(client, jid),
@@ -3459,19 +3211,17 @@ const connectToWhatsApp = async (retry = 1) => {
 					const resolvedServerId = normalizeBridgeMessageId(
 						serverId || messageId || outboundId,
 					);
-					if (resolvedServerId) {
-						const pending = resolvePendingNewsletterSend({
-							jid: remoteJid,
-							serverId: resolvedServerId,
-							message: rawMessage,
-						});
-						mapPendingNewsletterServerId({
-							jid: remoteJid,
-							serverId: resolvedServerId,
-							pending,
-							source: "messages.upsert",
-						});
-					}
+					const pending =
+						serverId && outboundId
+							? getPendingNewsletterSend({ jid: remoteJid, outboundId })
+							: null;
+					mapPendingNewsletterServerId({
+						jid: remoteJid,
+						serverId: resolvedServerId,
+						pending,
+						message: rawMessage,
+						source: "messages.upsert",
+					});
 				}
 				const sentCandidates = [
 					...new Set([messageId, outboundId, serverId].filter(Boolean)),
@@ -3664,6 +3414,20 @@ const connectToWhatsApp = async (retry = 1) => {
 				continue;
 
 			const msgId = utils.whatsapp.getId(rawReaction);
+			if (utils.whatsapp.isStatusBroadcast(rawReaction)) {
+				if (!state.settings.MirrorWAStatuses || !allowsWhatsAppToDiscord())
+					continue;
+				if (
+					rawReaction.reaction?.key?.fromMe !== false &&
+					echoes.consume(
+						"status@broadcast",
+						msgId,
+						rawReaction.reaction?.text || "",
+						"status",
+					)
+				)
+					continue;
+			}
 			if (state.sentReactions.has(msgId)) {
 				state.sentReactions.delete(msgId);
 				continue;
@@ -3685,7 +3449,7 @@ const connectToWhatsApp = async (retry = 1) => {
 
 	client.ev.on("newsletter.reaction", async (update = {}) => {
 		const jid = utils.whatsapp.formatJid(update?.id);
-		if (!jid) {
+		if (!isNewsletterJid(jid) || !allowsWhatsAppToDiscord()) {
 			return;
 		}
 		if (!utils.whatsapp.inWhitelist({ key: { remoteJid: jid } })) {
@@ -3699,16 +3463,13 @@ const connectToWhatsApp = async (retry = 1) => {
 		if (!serverId) {
 			return;
 		}
-		if (state.sentReactions.has(serverId)) {
-			state.sentReactions.delete(serverId);
-			return;
-		}
-
 		const reactionCode =
 			typeof update?.reaction?.code === "string"
 				? update.reaction.code.trim()
 				: "";
 		const removed = Boolean(update?.reaction?.removed) || !reactionCode;
+		if (echoes.consume(jid, serverId, removed ? "" : reactionCode, "typed"))
+			return;
 		const syntheticAuthor = reactionCode
 			? `newsletter:${serverId}:${reactionCode}`
 			: `newsletter:${serverId}`;
@@ -3741,6 +3502,35 @@ const connectToWhatsApp = async (retry = 1) => {
 			const normalizedRemoteJid = normalizeSendJid(key?.remoteJid);
 			if (
 				key?.fromMe &&
+				update?.status === WAMessageStatus.SERVER_ACK &&
+				isNewsletterJid(normalizedRemoteJid)
+			) {
+				// Baileys emits the accepted post's server ID on the nested key.
+				// Match the exact send so an out-of-order ACK cannot claim a sibling.
+				const outboundId = normalizeBridgeMessageId(key.id);
+				const serverId = getNewsletterServerIdFromMessage(update);
+				const pending =
+					outboundId &&
+					getPendingNewsletterSend({ jid: normalizedRemoteJid, outboundId });
+				if (
+					pending &&
+					isLikelyNewsletterServerId(serverId) &&
+					!getNewsletterAckError(outboundId) &&
+					(!update.key?.id || update.key.id === key.id) &&
+					(!update.key?.remoteJid ||
+						normalizeSendJid(update.key.remoteJid) === normalizedRemoteJid)
+				) {
+					const mapped = mapPendingNewsletterServerId({
+						jid: normalizedRemoteJid,
+						serverId,
+						pending,
+						source: "messages.update",
+					});
+					if (mapped) resolveNewsletterAckWaiters(outboundId, null);
+				}
+			}
+			if (
+				key?.fromMe &&
 				update?.status === WAMessageStatus.ERROR &&
 				isNewsletterJid(normalizedRemoteJid)
 			) {
@@ -3748,7 +3538,6 @@ const connectToWhatsApp = async (retry = 1) => {
 					? update.messageStubParameters
 					: [];
 				const errorCode = normalizeBridgeMessageId(errorCodeRaw) || "unknown";
-				const mediaStanzaDebug = getNewsletterMediaStanzaDebug(key?.id);
 				noteNewsletterAckError({
 					messageId: key?.id,
 					jid: normalizedRemoteJid,
@@ -3759,7 +3548,6 @@ const connectToWhatsApp = async (retry = 1) => {
 						jid: normalizedRemoteJid,
 						id: key?.id,
 						error: errorCode,
-						stanza: mediaStanzaDebug || undefined,
 					},
 					"Newsletter send failed with ack error",
 				);
@@ -3969,16 +3757,20 @@ const connectToWhatsApp = async (retry = 1) => {
 		let mappedCount = 0;
 		let mirroredReactionEvents = 0;
 		for (const update of liveUpdates) {
-			const mapped = mapPendingNewsletterServerId({
-				jid,
-				serverId: update.serverId,
-				source: "ws.newsletter.live_updates",
-				updateTimestamp: update.timestamp,
-			});
+			// A reaction summary can be for any older post in the channel.
+			const mapped =
+				!update.hasReactionsNode &&
+				mapPendingNewsletterServerId({
+					jid,
+					serverId: update.serverId,
+					source: "ws.newsletter.live_updates",
+					updateTimestamp: update.timestamp,
+				});
 			if (mapped) {
 				mappedCount += 1;
 			}
 			mirroredReactionEvents += emitNewsletterReactionsFromLiveUpdate({
+				echoes,
 				jid,
 				update,
 			});
@@ -4042,13 +3834,11 @@ const connectToWhatsApp = async (retry = 1) => {
 			jid: fromJid,
 			errorCode,
 		});
-		const mediaStanzaDebug = getNewsletterMediaStanzaDebug(messageId);
 		state.logger?.warn?.(
 			{
 				jid: fromJid,
 				id: messageId,
 				error: errorCode,
-				stanza: mediaStanzaDebug || undefined,
 			},
 			"Newsletter send failed with ack error",
 		);
@@ -4312,15 +4102,15 @@ const connectToWhatsApp = async (retry = 1) => {
 				sendOptions,
 			);
 			const outboundId = normalizeBridgeMessageId(sentMessage?.key?.id);
-			const mediaStanzaDebug = newsletterChat
-				? getNewsletterMediaStanzaDebug(outboundId)
+			const mediaDebug = newsletterChat
+				? summarizeNewsletterMediaMessageForDebug(sentMessage?.message)
 				: null;
 			mapDiscordMessageToWhatsAppMessage({
 				discordMessageId: message.id,
 				sentMessage,
 				isNewsletter: newsletterChat,
 			});
-			if (newsletterChat) {
+			if (newsletterChat && !getNewsletterServerIdFromMessage(sentMessage)) {
 				notePendingNewsletterSend({
 					jid: targetJid,
 					discordMessageId: message.id,
@@ -4329,15 +4119,13 @@ const connectToWhatsApp = async (retry = 1) => {
 				});
 			}
 			if (newsletterChat) {
-				if (mediaStanzaDebug) {
+				if (mediaDebug) {
 					noteNewsletterMessageDebug({
 						discordMessageId: message.id,
 						jid: targetJid,
 						operation: ackContext,
-						phase: "stanza_prepared",
-						details: {
-							...mediaStanzaDebug,
-						},
+						phase: "media_sent",
+						details: mediaDebug,
 					});
 				}
 				noteNewsletterMessageDebug({
@@ -4356,9 +4144,6 @@ const connectToWhatsApp = async (retry = 1) => {
 			storeMessage(sentMessage);
 			const shouldTrackNewsletterAck = newsletterChat && forceNewsletterAck;
 			const notifyNewsletterAckFailure = async (ackErrorCode) => {
-				const ackStanzaDebug = getNewsletterMediaStanzaDebug(
-					sentMessage?.key?.id,
-				);
 				clearFailedNewsletterMapping({
 					discordMessageId: message.id,
 					sentMessage,
@@ -4370,7 +4155,7 @@ const connectToWhatsApp = async (retry = 1) => {
 						outboundId: sentMessage?.key?.id,
 						serverId: getNewsletterServerIdFromMessage(sentMessage),
 						error: ackErrorCode,
-						stanza: ackStanzaDebug || undefined,
+						media: mediaDebug || undefined,
 					},
 					`${ackContext} was rejected by WhatsApp ack`,
 				);
@@ -4385,7 +4170,7 @@ const connectToWhatsApp = async (retry = 1) => {
 							getNewsletterServerIdFromMessage(sentMessage),
 						),
 						error: normalizeBridgeMessageId(ackErrorCode),
-						stanza: ackStanzaDebug || undefined,
+						media: mediaDebug || undefined,
 					},
 				});
 				if (notifyAckFailure) {
@@ -4699,26 +4484,21 @@ const connectToWhatsApp = async (retry = 1) => {
 		if (mentionAll) {
 			content.mentionAll = true;
 		}
-		let preview = null;
-		if (!newsletterChat) {
+		// Baileys uses matched-text to encode newsletter URL posts. Do the
+		// guarded lookup once and keep generated attachment links as plain text.
+		options.getUrlInfo = undefined;
+		if (!newsletterChat || !attachmentLinks.length) {
 			try {
-				preview = await utils.whatsapp.generateLinkPreview(finalText, {
-					uploadImage:
-						typeof client.waUploadToServer === "function"
-							? client.waUploadToServer
-							: undefined,
+				const preview = await utils.whatsapp.generateLinkPreview(finalText, {
+					uploadImage: client.waUploadToServer,
 					logger: state.logger,
 				});
-			} catch (err) {
+				if (preview) content.linkPreview = preview;
+			} catch {
 				state.logger?.warn(
-					{ err },
-					"Failed to generate Discord link preview payload",
+					"Could not generate link preview. Sending plain text.",
 				);
 			}
-		}
-		if (preview) {
-			content.linkPreview = preview;
-			options.getUrlInfo = () => preview;
 		}
 
 		try {
@@ -5001,111 +4781,79 @@ const connectToWhatsApp = async (retry = 1) => {
 				);
 				return;
 			}
-			const key = {
-				id: mappedMessageId,
-				fromMe:
-					reaction.message.webhookId == null ||
-					reaction.message.author.username === "You",
-				remoteJid: targetJid,
-			};
-
-			if (targetJid.endsWith("@g.us")) {
-				key.participant = utils.whatsapp.toJid(
-					reaction.message.author.username,
-				);
-			}
-
+			const status = targetJid === "status@broadcast";
+			if (
+				(status || newsletterChat) &&
+				!utils.whatsapp.inWhitelist({ key: { remoteJid: targetJid } })
+			)
+				return;
+			const text = removed ? "" : reaction.emoji.name;
 			if (newsletterChat) {
 				await ensureNewsletterLiveUpdatesSubscription(client, targetJid);
-				const candidateId = normalizeBridgeMessageId(key.id);
-				const hasPendingSend = Boolean(
-					getPendingNewsletterSend({
-						jid: targetJid,
-						outboundId: candidateId,
-						discordMessageId: reaction?.message?.id,
-					}),
-				);
+				const candidateId = mappedMessageId;
+				const discordMessageId = reaction.message.id;
+				const pending = getPendingNewsletterSend({
+					jid: targetJid,
+					outboundId: candidateId,
+					discordMessageId,
+				});
 				let serverId = await waitForNewsletterServerId({
-					discordMessageId: reaction?.message?.id,
-					candidateId: key.id,
-					timeoutMs: hasPendingSend
+					discordMessageId,
+					candidateId,
+					timeoutMs: pending
 						? NEWSLETTER_SERVER_ID_WAIT_TIMEOUT_MS
 						: NEWSLETTER_SERVER_ID_WAIT_WITHOUT_PENDING_MS,
 					pollMs: NEWSLETTER_SERVER_ID_WAIT_POLL_MS,
 				});
-				if (!serverId) {
+				if (!serverId && !getNewsletterAckError(candidateId)) {
 					serverId = await resolveNewsletterServerIdFromFetch({
 						client,
 						jid: targetJid,
-						discordMessageId: reaction?.message?.id,
+						discordMessageId,
 						candidateId,
 					});
 				}
-				const actionId = serverId || candidateId;
-				if (!actionId) {
-					state.logger?.warn?.(
-						{
-							jid: targetJid,
-							discordMessageId: reaction?.message?.id,
-							candidateId: key.id,
-						},
-						"Timed out waiting for newsletter server ID before reaction",
-					);
-					await reaction?.message?.channel
+				const sendError = getNewsletterAckError(candidateId);
+				if (
+					sendError ||
+					!isLikelyNewsletterServerId(serverId) ||
+					serverId === pending?.outboundId
+				) {
+					await reaction.message.channel
 						?.send(
-							"Couldn't send that reaction yet because the newsletter server message ID is still unavailable.",
+							sendError
+								? "Couldn't react because WhatsApp rejected the original newsletter post."
+								: "Couldn't send that reaction yet because the newsletter server message ID is still unavailable.",
 						)
 						.catch(() => {});
 					return;
 				}
-				if (!serverId && candidateId) {
-					const sendAckError = getNewsletterAckError(candidateId);
-					if (sendAckError) {
-						state.logger?.warn?.(
-							{
-								jid: targetJid,
-								discordMessageId: reaction?.message?.id,
-								candidateId,
-								error: sendAckError,
-							},
-							"Skipping newsletter reaction because original message was rejected by WhatsApp ack",
-						);
-						await reaction?.message?.channel
-							?.send(
-								`Couldn't react because the original newsletter send failed (ack ${sendAckError}).`,
-							)
-							.catch(() => {});
-						return;
-					}
-					state.logger?.warn?.(
-						{
-							jid: targetJid,
-							discordMessageId: reaction?.message?.id,
-							candidateId,
-						},
-						"Timed out waiting for newsletter server ID before reaction; falling back to outbound message ID",
-					);
-				}
-				if (typeof client.newsletterReactMessage !== "function") {
-					state.logger?.warn?.(
-						{ jid: targetJid },
-						"newsletterReactMessage is unavailable on this WhatsApp client",
-					);
+				if (
+					!allowsDiscordToWhatsApp() ||
+					!utils.whatsapp.inWhitelist({ key: { remoteJid: targetJid } })
+				)
 					return;
-				}
-				state.lastMessages[reaction.message.id] = actionId;
-				state.lastMessages[actionId] = reaction.message.id;
-
+				state.lastMessages[discordMessageId] = serverId;
+				state.lastMessages[serverId] = discordMessageId;
+				const rollback = echoes.begin(targetJid, serverId, text);
 				try {
 					await client.newsletterReactMessage(
 						targetJid,
-						actionId,
-						removed ? undefined : reaction.emoji.name,
+						serverId,
+						removed ? undefined : text,
 					);
-					state.sentReactions.add(actionId);
 				} catch (err) {
-					state.logger?.error(err);
-					await reaction?.message?.channel
+					rollback();
+					const statusCode = getBaileysStatusCode(err);
+					noteNewsletterMessageDebug({
+						discordMessageId,
+						jid: targetJid,
+						operation: "Newsletter reaction",
+						phase: "failed",
+						details: { serverId, statusCode },
+					});
+					state.logger?.warn?.({ statusCode }, "Newsletter reaction failed");
+					await reaction.message.channel
 						?.send(
 							"Couldn't apply that reaction on the WhatsApp newsletter message.",
 						)
@@ -5114,13 +4862,43 @@ const connectToWhatsApp = async (retry = 1) => {
 				return;
 			}
 
+			if (
+				status &&
+				(!state.settings.MirrorWAStatuses ||
+					(state.lastMessages[reaction.message.id] !== mappedMessageId &&
+						state.lastMessages[mappedMessageId] !== reaction.message.id))
+			)
+				return;
+			const key = status
+				? getStatusReactionKey(mappedMessageId)
+				: {
+						id: mappedMessageId,
+						fromMe:
+							reaction.message.webhookId == null ||
+							reaction.message.author.username === "You",
+						remoteJid: targetJid,
+					};
+			if (!key) {
+				await reaction.message.channel
+					?.send(
+						"Couldn't verify the original WhatsApp Status. Please react in WhatsApp.",
+					)
+					.catch(() => {});
+				return;
+			}
+			if (targetJid.endsWith("@g.us")) {
+				key.participant = utils.whatsapp.toJid(
+					reaction.message.author.username,
+				);
+			}
+			const rollback = status ? echoes.begin(targetJid, key.id, text) : null;
 			const reactionOptions = buildSendOptionsForJid(targetJid);
 			try {
 				const reactionMsg = await client.sendMessage(
 					targetJid,
 					{
 						react: {
-							text: removed ? "" : reaction.emoji.name,
+							text,
 							key,
 						},
 					},
@@ -5129,8 +4907,9 @@ const connectToWhatsApp = async (retry = 1) => {
 				const messageId = reactionMsg.key.id;
 				state.lastMessages[messageId] = true;
 				state.sentMessages.add(messageId);
-				state.sentReactions.add(key.id);
+				if (!status) state.sentReactions.add(key.id);
 			} catch (err) {
+				rollback?.();
 				state.logger?.error(err);
 			}
 		},

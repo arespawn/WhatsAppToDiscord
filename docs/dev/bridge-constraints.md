@@ -69,19 +69,24 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available.
 - Keep Discord-to-WhatsApp bare-URL normalization narrow enough that email addresses remain unchanged.
 
+## WhatsApp Status
+
+Only send reactions to mirrored statuses when the whitelist, direction and `MirrorWAStatuses` allow it. Look up the mapped message in `message_store` under `status@broadcast`. Use the original key with a valid PN or LID participant for someone else’s status. Omit the participant only for a confirmed self-authored status. Skip missing or ambiguous keys. Keep top-level status notifications acknowledgement-only.
+
 ## Newsletters
 
-Treat newsletters as standard `sendMessage(...)` destinations where supported, with these exceptions:
+Use native Baileys newsletter encoding through `sendMessage(...)`. Do not rewrite outgoing stanzas.
 
+- Run the guarded preview lookup once for a text link. Keep URL and redirect validation, size limits and timeouts. Disable Baileys’ default fetch even when lookup fails. Only quote messages from the same newsletter.
 - Image/video attachments follow `NewsletterMediaUrlFallback`: send plain URLs when enabled; otherwise upload media through newsletter-specific endpoints, with server thumbnails and the upload handle as the message stanza `media_id`. Keep handle tracking bounded and retry-safe, and keep newsletter media out of ordinary encrypted-media caches. Failed uploads retain the text/link fallback.
 - Other attachment types are skipped with a user-facing notice and the [WhatsApp newsletter-media guidance link](https://faq.whatsapp.com/549900560675125/).
 - Discord-originated newsletter edit/delete is not dispatched; remind the user to perform it in the phone app.
-- Pending outbound IDs are correlated with raw `live_updates` `server_id` values as early as possible.
-- Reactions use `newsletterReactMessage(jid, serverId, reaction?)` when available.
+- Prefer the returned `server_id` or match a successful `messages.update` acknowledgement to the exact pending outbound ID and newsletter. Retain upsert and live-update recovery. Fetch recovery requires a unique text or caption match.
+- Send reactions with `newsletterReactMessage(jid, serverId, reaction?)` only after resolving the server ID. Report rejections to Discord and discard the failed reaction’s echo marker.
 - Newsletter polls try the interactive payload first and fall back to text after send failure or acknowledgement rejection.
 - Incoming reactions may arrive through `newsletter.reaction`, raw `live_updates`, or both; correlate by `server_id` and deduplicate.
 
-Keep newsletter ack, pending-send, and debug state bounded by TTL and per-message/per-JID limits.
+Keep newsletter acknowledgement, pending-send and debug state bounded. Track outgoing newsletter and status reactions by socket, chat, post and emoji. Suppress echoes from each source separately and expire entries after 30 seconds.
 
 Newsletter metadata reads support JSON and the typed desktop MEX document `9779843322044422` for Argo replies. Keep its ordered wire fields paired with that document ID. The subscriber command can read the aggregate count from the same document.
 

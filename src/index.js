@@ -161,6 +161,7 @@ suppressSecretBearingDependencyConsoleLogs();
 			cleanupDiscordUploadStaging: () =>
 				cleanupActiveWhatsAppDiscordMediaStaging({ logger: state.logger }),
 			endWhatsApp: async () => {
+				whatsappHandler.dispose(state.waClient);
 				await calls.detach();
 				return state.waClient?.end?.(new Error("Process shutting down"));
 			},

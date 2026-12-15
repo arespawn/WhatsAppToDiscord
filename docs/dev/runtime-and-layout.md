@@ -65,7 +65,10 @@ Transports and normalization:
 - `src/internal/ffmpeg.js`: shared FFmpeg pipe, timeout, error, and buffer cleanup for the three audio/GIF conversion paths; codec arguments and fallback decisions remain in their normalizers
 - `src/internal/attachmentBuffer.js`: bounded attachment stream reads and shared Discord audio/sticker loading
 - `src/internal/expiringCache.js`: fixed-TTL caches with one unreferenced expiry timer per cache, using a monotonic clock
-- `src/utils.js`: transport helpers, mentions, link previews, download server, updater, file delivery, and JID migration helpers
+- `src/utils.js` assembles the existing Discord and WhatsApp helper objects. Keep method calls on these objects so injected test clients and shared state remain consistent.
+- `src/discord/` owns channel and webhook recovery, media preparation and update prompts. `src/whatsapp/` owns JID and contact identity, mentions, message formatting and attachment retrieval.
+- `src/internal/preview.js` owns guarded preview requests and thumbnail limits. `src/internal/downloads.js` owns local file delivery, pruning and download tokens.
+- `src/updater.js` owns release discovery, validation and installation. The same watchdog handles worker exits and restarts for spawned packaged processes and source cluster workers. Only packaged workers can roll back.
 - `src/processErrors.js` / `src/processExitReporting.js` / `src/shutdown.js`: tightly identified Undici transport failures remain non-fatal across both process error events; other failures retain bounded exit/crash reporting, cleanup, and watchdog escalation
 
 ## Developer commands

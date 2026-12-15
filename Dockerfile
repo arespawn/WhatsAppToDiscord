@@ -18,7 +18,7 @@ RUN apt-get update \
 	&& chown node:node /usr/local/WA2DC
 
 COPY --chown=node:node package*.json ./
-COPY --chown=node:node scripts/patchBaileysAndroidBrowser.js ./scripts/patchBaileysAndroidBrowser.js
+COPY --chown=node:node scripts/patchBaileys.js ./scripts/patchBaileys.js
 USER node
 RUN npm ci --omit=dev
 
@@ -39,7 +39,7 @@ RUN apt-get update \
 COPY --from=deps --chown=node:node /usr/local/WA2DC/node_modules ./node_modules
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node src/ ./src/
-COPY --chown=node:node scripts/docker-entrypoint.sh scripts/patchBaileysAndroidBrowser.js ./scripts/
+COPY --chown=node:node scripts/docker-entrypoint.sh scripts/patchBaileys.js ./scripts/
 COPY --chown=node:node LICENSE.txt ./LICENSE.txt
 RUN chmod +x /usr/local/WA2DC/scripts/docker-entrypoint.sh
 

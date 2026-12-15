@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
-
 import {
 	Browsers,
 	downloadMediaMessage,
@@ -12,6 +13,7 @@ import {
 	proto,
 } from "baileys";
 import { generateLoginNode } from "baileys/lib/Utils/validate-connection.js";
+import { patchBaileys, replacements } from "../scripts/patchBaileys.js";
 
 import {
 	encryptTestMedia,
@@ -364,4 +366,43 @@ test("phone pairing ignores other stages and skips only incomplete primary hello
 			"skipping incomplete link code companion registration notification",
 		]),
 	);
+});
+
+test("the complete Baileys compatibility patch validates before writing and applies once", async (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-patch-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const file = (name) => path.join(root, name);
+	fs.writeFileSync(file("package.json"), JSON.stringify({ version: "7.2.3" }));
+	const originals = new Map();
+	for (const { file: name, before, after } of replacements) {
+		const installed = fs.readFileSync(
+			path.resolve("node_modules/baileys", name),
+			"utf8",
+		);
+		assert.equal(installed.split(after).length, 2);
+		originals.set(
+			name,
+			(originals.get(name) ?? installed).replace(after, () => before),
+		);
+	}
+	for (const [name, source] of originals) {
+		fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+		fs.writeFileSync(file(name), source);
+	}
+	const last = replacements.at(-1);
+	fs.appendFileSync(file(last.file), last.before);
+	await assert.rejects(patchBaileys(root), /unexpected source layout/);
+	for (const [name, source] of originals)
+		assert.equal(
+			fs.readFileSync(file(name), "utf8"),
+			source + (name === last.file ? last.before : ""),
+		);
+	fs.writeFileSync(file(last.file), originals.get(last.file));
+	assert.equal((await patchBaileys(root)).length, originals.size);
+	assert.deepEqual(await patchBaileys(root), []);
+	for (const name of originals.keys())
+		assert.equal(
+			fs.readFileSync(file(name), "utf8"),
+			fs.readFileSync(path.resolve("node_modules/baileys", name), "utf8"),
+		);
 });

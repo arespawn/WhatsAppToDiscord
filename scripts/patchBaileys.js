@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const packageRoot = path.resolve("node_modules", "baileys");
+import { pathToFileURL } from "node:url";
 
 const skipInitialBufferBefore = `            if (creds.me?.id) {
                 // start buffering important events
@@ -259,10 +259,11 @@ const skipIncompleteLinkCodePairingAfter = `                const pairingRef = g
                 const primaryIdentityPublicKey = toRequiredBuffer(identityKey);
                 const primaryEphemeralPublicKeyWrapped = toRequiredBuffer(wrappedKey);`;
 
-const replacements = [
+export const replacements = [
 	// Baileys requests and preserves newsletter thumbnails itself.
 	// Keep the extra transcode hint for newsletter videos.
 	{
+		purpose: "newsletter video transcoding",
 		file: "lib/Utils/messages-media.js",
 		before:
 			"NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : '';",
@@ -270,31 +271,33 @@ const replacements = [
 			"NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' + (mediaType === 'video' ? '&server_transcode=1' : '') : '';",
 	},
 	{
+		purpose: "direct-path media fallback",
 		file: "lib/Utils/messages-media.js",
 		before: "return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(",
 		after:
 			"return hostname !== PLACEHOLDER_MEDIA_HOST && hostname !== 'web.whatsapp.net' && hostname.endsWith(",
 	},
 	{
+		purpose: "first connection buffer",
 		file: "lib/Socket/socket.js",
-		marker: "WA2DC skipped Baileys initial event buffer",
 		before: skipInitialBufferBefore,
 		after: skipInitialBufferAfter,
 	},
 	{
+		purpose: "disabled history buffer",
 		file: "lib/Socket/chats.js",
-		marker: "WA2DC history sync disabled before Baileys event buffer",
 		before: noDisabledHistoryBufferBefore,
 		after: noDisabledHistoryBufferAfter,
 	},
 	{
+		purpose: "LID migration diagnostics",
 		file: "lib/Socket/socket.js",
-		marker: "WA2DC own LID session migration complete",
 		before: ownLidMigrationBefore,
 		after: ownLidMigrationAfter,
 	},
 	// WA2DC handles live_updates on the socket, including newsletter server IDs.
 	{
+		purpose: "newsletter live updates",
 		file: "lib/Socket/messages-recv.js",
 		before: `                default:
                     logger.warn({ node, child }, 'Unknown newsletter notification child');`,
@@ -305,6 +308,7 @@ const replacements = [
 	},
 	// Retain ack-only processing for top-level statuses, live and offline.
 	{
+		purpose: "status acknowledgements",
 		file: "lib/Socket/messages-recv.js",
 		before: `    const handleStatus = async (node) => {
         const from = node.attrs.from;
@@ -323,25 +327,25 @@ const replacements = [
     };`,
 	},
 	{
+		purpose: "bounded token pruning",
 		file: "lib/Socket/messages-recv.js",
-		marker: "tctoken prune deferred during startup",
 		before: boundedTcTokenPruneBefore,
 		after: boundedTcTokenPruneAfter,
 	},
 	{
+		purpose: "delivery receipts",
 		file: "lib/Socket/messages-recv.js",
-		marker:
-			"WA2DC stays unavailable on connect so the phone keeps getting notifications",
 		before: preserveDeliveredReceiptWhileUnavailableBefore,
 		after: preserveDeliveredReceiptWhileUnavailableAfter,
 	},
 	{
+		purpose: "phone pairing",
 		file: "lib/Socket/messages-recv.js",
-		marker: "skipping incomplete link code companion registration notification",
 		before: skipIncompleteLinkCodePairingBefore,
 		after: skipIncompleteLinkCodePairingAfter,
 	},
 	{
+		purpose: "HTTP error body cleanup",
 		file: "lib/Utils/messages-media.js",
 		before: `        throw new Boom(\`Failed to fetch stream from \${url}\`, { statusCode: response.status, data: { url } });`,
 		after: `        if (response.body instanceof Readable) response.body.destroy();
@@ -350,46 +354,50 @@ const replacements = [
 	},
 ];
 
-const replaceOnce = async ({ file, marker, before, after }) => {
-	const target = path.join(packageRoot, file);
-	const content = await fs.readFile(target, "utf8");
-	if (content.includes(marker || after)) {
-		return false;
-	}
-	if (!content.includes(before)) {
-		throw new Error(`Could not apply Baileys compatibility patch to ${file}`);
-	}
-	await fs.writeFile(target, content.replace(before, after));
-	return true;
-};
-
-const main = async () => {
-	const packageJson = JSON.parse(
-		await fs.readFile(path.join(packageRoot, "package.json"), "utf8"),
+export async function patchBaileys(
+	root = path.resolve("node_modules", "baileys"),
+) {
+	const { version } = JSON.parse(
+		await fs.readFile(path.join(root, "package.json"), "utf8"),
 	);
-	if (packageJson.version !== "7.2.3") {
+	if (version !== "7.2.3")
 		throw new Error(
-			`Baileys compatibility patch expects 7.2.3, found ${packageJson.version}`,
+			`Baileys compatibility patch expects 7.2.3, found ${version}`,
 		);
-	}
 
-	const changed = [];
-	for (const replacement of replacements) {
-		if (await replaceOnce(replacement)) {
-			changed.push(replacement.file);
+	// Validate all source snippets before the first write. Some replacements
+	// contain their original snippet, so exclude the complete replacement first.
+	const sources = new Map();
+	const changed = new Set();
+	for (const { file, purpose, before, after } of replacements) {
+		const source =
+			sources.get(file) ?? (await fs.readFile(path.join(root, file), "utf8"));
+		const parts = source.split(after);
+		if (parts.length === 2 && !parts.some((part) => part.includes(before)))
+			continue;
+		if (parts.length !== 1 || source.split(before).length !== 2) {
+			throw new Error(
+				`Could not apply Baileys compatibility patch for ${purpose} in ${file}: unexpected source layout`,
+			);
 		}
-	}
-
-	if (changed.length > 0) {
-		console.log(
-			`Applied Baileys compatibility patches to ${[...new Set(changed)].join(
-				", ",
-			)}`,
+		sources.set(
+			file,
+			source.replace(before, () => after),
 		);
+		changed.add(file);
 	}
-};
+	for (const file of changed)
+		await fs.writeFile(path.join(root, file), sources.get(file));
+	return [...changed];
+}
 
-main().catch((error) => {
-	console.error(error);
-	process.exitCode = 1;
-});
+if (
+	process.argv[1] &&
+	pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+	const changed = await patchBaileys();
+	if (changed.length)
+		console.log(
+			`Applied Baileys compatibility patches to ${changed.join(", ")}`,
+		);
+}

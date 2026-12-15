@@ -183,11 +183,12 @@ function createUpdateValidationTracker({ logger, canAutoRollback }) {
 	};
 }
 
-async function runSupervisorWithSpawn() {
+function runSupervisor(packaged) {
+	const childProcess = (worker) => (packaged ? worker : worker.process);
 	const logger = setupSupervisorLogging();
 	const updateValidation = createUpdateValidationTracker({
 		logger,
-		canAutoRollback: Boolean(process.pkg),
+		canAutoRollback: packaged,
 	});
 
 	let restartAttempts = 0;
@@ -200,8 +201,8 @@ async function runSupervisorWithSpawn() {
 		signalWorker:
 			process.platform === "win32"
 				? null
-				: (worker, signal) => worker.kill(signal),
-		forceKillWorker: (worker) => worker.kill("SIGKILL"),
+				: (worker, signal) => childProcess(worker).kill(signal),
+		forceKillWorker: (worker) => childProcess(worker).kill("SIGKILL"),
 		clearValidation: updateValidation.clearValidationState,
 		onError(stage, err) {
 			logger.warn({ err, stage }, `Supervisor ${stage} failed`);
@@ -276,160 +277,14 @@ async function runSupervisorWithSpawn() {
 		if (shutdownController.isShuttingDown()) return;
 		workerStartTime = Date.now();
 		updateValidation.onWorkerStarted();
-		currentWorker = spawn(process.execPath, [], {
-			env: { ...process.env, [WORKER_ENV_FLAG]: "1" },
-			// biome-ignore format: keep single-quoted tuple for stdin/IPC regression guard
-			stdio: ['inherit', 'pipe', 'pipe', 'ipc'],
-		});
-
-		currentWorker.stdout?.pipe(process.stdout);
-		currentWorker.stderr?.pipe(process.stderr);
-
-		currentWorker.once("exit", (code, signal) => {
-			currentWorker = null;
-			handleExit(code, signal);
-		});
-
-		currentWorker.once("error", (err) => {
-			logger.error({ err }, "Worker process error");
-		});
-	};
-
-	["SIGINT", "SIGTERM"].forEach((sig) => {
-		process.on(sig, () => {
-			shutdownController.onSignal(sig);
-		});
-	});
-
-	start();
-}
-
-async function main() {
-	if (process.pkg && process.argv[2] === runtimeProbeFlag) {
-		const failed = await checkRuntimeModules(process.argv[3]);
-		process.stdout.write(failed ?? "ready", () => process.exit(failed ? 1 : 0));
-		return;
-	}
-	if (process.env.WA2DC_TLS_TRUST_CHECK === "1") {
-		const { runTlsTrustCheck } = await import("./tlsTrustCheck.js");
-		await runTlsTrustCheck();
-		return;
-	}
-
-	if (process.env[WORKER_ENV_FLAG] === "1") {
-		await runWorker();
-		return;
-	}
-
-	if (process.pkg) {
-		await runSupervisorWithSpawn();
-		return;
-	}
-
-	if (!cluster.isPrimary) {
-		await runWorker();
-		return;
-	}
-
-	const clusterExecArgv = process.pkg ? [] : ["--no-deprecation"];
-
-	cluster.setupPrimary({ execArgv: clusterExecArgv, silent: true });
-
-	const logger = setupSupervisorLogging();
-	const updateValidation = createUpdateValidationTracker({
-		logger,
-		canAutoRollback: Boolean(process.pkg),
-	});
-
-	let restartAttempts = 0;
-	let workerStartTime = 0;
-	let currentWorker = null;
-	const shutdownController = createSupervisorShutdownController({
-		getWorker: () => currentWorker,
-		requestWorkerShutdown: (worker, signal, onError) =>
-			sendInternalShutdownRequest(worker, signal, onError),
-		signalWorker:
-			process.platform === "win32"
-				? null
-				: (worker, signal) => worker.process.kill(signal),
-		forceKillWorker: (worker) => worker.process.kill("SIGKILL"),
-		clearValidation: updateValidation.clearValidationState,
-		onError(stage, err) {
-			logger.warn({ err, stage }, `Supervisor ${stage} failed`);
-		},
-	});
-
-	const handleExit = (code, signal) => {
-		if (shutdownController.onWorkerExit(code)) return;
-
-		const runtime = Date.now() - workerStartTime;
-		const restartRequest = consumeRestartFlagSync(RESTART_FLAG_PATH, {
-			logger,
-		});
-
-		if (restartRequest.requested && restartRequest.reason === "update") {
-			updateValidation.armValidation(restartRequest.targetVersion);
-		}
-
-		if (!restartRequest.requested) {
-			const validationExit = updateValidation.onWorkerExit({
-				exitCode: code,
-				runtimeMs: runtime,
-			});
-			if (validationExit.shouldAttemptRollback) {
-				if (updateValidation.applyRollback()) {
-					restartAttempts = 0;
-					setImmediate(start);
-					return;
-				}
-			}
-		}
-
-		const decision = evaluateWorkerExit({
-			exitCode: code,
-			restartRequested: restartRequest.requested,
-			runtimeMs: runtime,
-			safeRuntimeResetWindowMs: SAFE_RUNTIME_RESET_WINDOW,
-			restartAttempts,
-			maxRestarts: MAX_RESTARTS,
-			restartDelayMs: RESTART_DELAY,
-		});
-
-		restartAttempts = decision.restartAttempts;
-
-		if (decision.action === "exit") {
-			if (decision.reason === "max-restarts") {
-				logger.error(
-					`Maximum restart attempts (${MAX_RESTARTS}) reached. Exiting.`,
-				);
-			}
-			process.exit(decision.exitCode);
-			return;
-		}
-
-		if (decision.reason === "restart-flag") {
-			logger.info(
-				`Restart flag detected (${restartRequest.reason}). Restarting immediately.`,
-			);
-			setImmediate(start);
-			return;
-		}
-
-		const reason =
-			code !== 0 ? ` unexpectedly with code ${code ?? signal}` : "";
-		logger.error(
-			`Bot exited${reason}. Restarting in ${decision.delayMs / 1000}s (attempt ${restartAttempts}/${MAX_RESTARTS})...`,
-		);
-		setTimeout(start, decision.delayMs);
-	};
-
-	const start = () => {
-		if (shutdownController.isShuttingDown()) return;
-		workerStartTime = Date.now();
-		updateValidation.onWorkerStarted();
-		currentWorker = cluster.fork();
-
-		const child = currentWorker.process;
+		currentWorker = packaged
+			? spawn(process.execPath, [], {
+					env: { ...process.env, [WORKER_ENV_FLAG]: "1" },
+					// biome-ignore format: keep single-quoted tuple for stdin/IPC regression guard
+					stdio: ['inherit', 'pipe', 'pipe', 'ipc'],
+				})
+			: cluster.fork();
+		const child = childProcess(currentWorker);
 		if (child?.stdout) {
 			child.stdout.pipe(process.stdout);
 		}
@@ -468,6 +323,37 @@ async function main() {
 	});
 
 	start();
+}
+
+async function main() {
+	if (process.pkg && process.argv[2] === runtimeProbeFlag) {
+		const failed = await checkRuntimeModules(process.argv[3]);
+		process.stdout.write(failed ?? "ready", () => process.exit(failed ? 1 : 0));
+		return;
+	}
+	if (process.env.WA2DC_TLS_TRUST_CHECK === "1") {
+		const { runTlsTrustCheck } = await import("./tlsTrustCheck.js");
+		await runTlsTrustCheck();
+		return;
+	}
+
+	if (process.env[WORKER_ENV_FLAG] === "1") {
+		await runWorker();
+		return;
+	}
+
+	if (process.pkg) {
+		runSupervisor(true);
+		return;
+	}
+
+	if (!cluster.isPrimary) {
+		await runWorker();
+		return;
+	}
+
+	cluster.setupPrimary({ execArgv: ["--no-deprecation"], silent: true });
+	runSupervisor(false);
 }
 
 main().catch((err) => {

@@ -3,16 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { prepareEmbeddedRuntime } from "./embeddedRuntime.js";
+import { smokeBinary } from "./smokeBinary.js";
 
 function run(command, args, options = {}) {
 	const result = spawnSync(command, args, { stdio: "inherit", ...options });
 	if (result.error) throw result.error;
 	if (result.status !== 0)
 		throw new Error(
-			"Command failed (" +
-				String(result.status ?? result.signal) +
-				") " +
-				command,
+			`Command failed (${result.status ?? result.signal}) ${command}`,
 		);
 }
 
@@ -115,20 +113,4 @@ try {
 	fs.rmSync(staging, { recursive: true, force: true });
 }
 
-if (shouldSmokeTest) {
-	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-pkg-smoke-"));
-	try {
-		const standalone = path.join(tmp, path.basename(resolvedOutputPath));
-		fs.copyFileSync(resolvedOutputPath, standalone);
-		const env = {
-			...process.env,
-			WA2DC_SMOKE_TEST: "1",
-			WA2DC_CACHE_DIR: path.join(tmp, "cache"),
-		};
-		run(standalone, [], { cwd: tmp, env });
-		if (fs.existsSync(path.join(tmp, "runtime")))
-			throw new Error("Unexpected adjacent runtime");
-	} finally {
-		fs.rmSync(tmp, { recursive: true, force: true });
-	}
-}
+if (shouldSmokeTest) await smokeBinary(resolvedOutputPath);

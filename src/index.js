@@ -249,6 +249,11 @@ suppressSecretBearingDependencyConsoleLogs();
 			state.logger.warn({ err: error }, state.runtimeWarning);
 		}
 		if (isSmokeTest) {
+			const { checkPackagedMedia } = await import(
+				"./internal/packagedMediaCheck.js"
+			);
+			await checkPackagedMedia();
+			state.logger.info("Packaged thumbnail and animated sticker verified.");
 			await checkRelayOffer(loadVoiceRuntime().transport);
 			state.logger.info("Packaged relay offer verified offline.");
 		}

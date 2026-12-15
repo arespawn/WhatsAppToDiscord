@@ -17,13 +17,15 @@ Preferred checks before handoff:
 
 `npm test` explicitly selects `tests/*.test.js`. This prevents Node's recursive discovery from running ignored local testing installations or duplicate snapshots. Add maintained test files directly under `tests/` with the `.test.js` suffix.
 
-The packaged smoke check removes its temporary working directory on both success and failure.
+The packaged smoke check runs two concurrent first starts of a standalone copy with separate working directories and one cache. It verifies a warm restart, corrupts a file without changing its size, then checks offline repair, legacy marker removal and backup preservation. Each launch exercises the native voice manager, a loopback offer, a Baileys thumbnail and an animated Lottie to WebP conversion. It uses no credentials. The check removes its temporary files on success and failure.
+
+After a dependency change, run `npm ls --all`, `npm audit` and `npm audit --omit=dev`. In a separate clean checkout, check `npm ci --omit=dev` followed by a source smoke boot. The packaged dependency graph comes from the same lockfile. Check nested packages and platform-specific optional packages on the corresponding native runner.
 
 For reproducible local performance comparisons, run `node scripts/benchmark.js` after both bundle commands, using the same supported Node version, dependencies, and host load for the baseline and candidate. The script uses synthetic temporary SQLite state, records five timing samples per workload, and measures source and ESM smoke startup. Database timings and process RSS are synthetic measurements, not live bridge throughput or end-to-end latency claims.
 
 The normal smoke mode skips external transports and exits itself, so it does not exercise signal handling. Process-lifecycle changes also require the focused shutdown tests, which inject stuck ingress, saves, reporters, and spawned/cluster workers to verify ordered persistence, validated supervisor IPC, source-aware duplicate coalescing, deliberate second-signal behavior, actual-child exit tracking, and watchdog `SIGKILL` escalation without using live credentials. Run source and packaged signal smoke with `WA2DC_SMOKE_TEST=1 WA2DC_SMOKE_WAIT_FOR_SIGNAL=1`, wait for the ready message, and send Ctrl-C; both watchdog and worker must exit. Crash-report queue tests verify bounded log-tail reads, private atomic writes, identical-content replacement safety, and failed-delivery recovery from claimed spool files.
 
-The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and packaged smoke tests on Ubuntu, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Release builds use Node.js 24 and must remain at or above the supported 24.22.1 floor.
+The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and packaged smoke tests on Ubuntu x64 and arm64, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Release builds use Node.js 24 and must remain at or above the supported 24.22.1 floor.
 
 ## Branch and version policy
 

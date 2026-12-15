@@ -44,7 +44,7 @@ All persistent app and WhatsApp authentication state lives in `storage/wa2dc.sql
 - The default update channel is `stable`; `unstable` includes prereleases.
 - Packaged binaries can update and roll back through Discord when matching signed assets exist.
 - Docker and source installs receive notifications but are updated through their deployment workflow.
-- Packaged media support uses a signed `runtime/` sidecar that is updated and rolled back with the executable.
+- The packaged executable includes media and calling libraries. It creates a private cache on first start, even offline.
 
 ## Baileys 7 migration
 

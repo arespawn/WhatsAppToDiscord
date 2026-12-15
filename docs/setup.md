@@ -28,8 +28,8 @@ Create a dedicated WA2DC directory so the database, logs, and runtime files stay
    ```
 
    Substitute the downloaded filename as needed.
-4. Start online the first time. Supported packaged builds download and verify the signed `runtime/` for the executable's release and platform. After an update, startup checks the installed packages and repairs a missing, outdated or broken runtime. A healthy runtime needs no download.
-5. If repair fails, working features stay available. Restore internet access and restart to retry. For an offline install, use the matching `<executable>.runtime.tar.gz` from the same release. Extract it beside the executable so the file is at `runtime/package.json`. Keep `storage/` intact. See [runtime recovery](faq.md#how-do-i-refresh-the-packaged-runtime).
+4. Start the executable. It unpacks and checks its own media and calling libraries in a private [cache](configuration.md#media-tooling). This works offline. You need internet access to connect to Discord and WhatsApp.
+5. Keep `storage/` and your configuration when upgrading. The `.runtime.tar.gz` asset is for older automatic updaters only. If you see a startup warning, see [runtime recovery](faq.md#how-do-i-refresh-the-packaged-runtime).
 
 Windows SmartScreen or antivirus tools may warn about an unfamiliar unsigned publisher. Verify that the file came from the project's release page and compare the published checksum before running it. See [Troubleshooting & FAQ](faq.md#why-is-the-binary-flagged-as-unknown-or-suspicious).
 
@@ -88,7 +88,7 @@ To move an existing packaged installation to source while preserving its session
 2. From an empty temporary working directory, run `WA2DC_SMOKE_TEST=1 /path/to/node /path/to/source/src/runner.js`. Smoke mode skips both external transports; never start a second normal process against the live session.
 3. Stop the existing service normally and back up the complete original `storage/` directory. Preserve its configuration and any database passphrase securely.
 4. Keep the service's original working directory, runtime account, environment, and restrictive permissions. Change its startup command to `/path/to/node /path/to/source/src/runner.js`, using absolute paths. Source mode reads `.env` and persistent state from the working directory.
-5. Start the service and check that both transports reconnect without fresh pairing, that stored mappings remain present, and that the process stays healthy. Keep the previous executable and matching `runtime/` together for recovery.
+5. Start the service and check that both transports reconnect without fresh pairing, that stored mappings remain present, and that the process stays healthy. Keep the previous executable and any legacy `runtime/` together for recovery.
 
 Source installations use source updates; packaged `/update` and `/rollback` are no longer available. Return to packaged deployment only with an executable containing a patched embedded runtime.
 

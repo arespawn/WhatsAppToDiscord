@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pino from "pino";
 import pretty from "pino-pretty";
+import packageInfo from "../package.json" with { type: "json" };
 import { resolveLogLevel } from "./logLevel.js";
 import {
 	consumeRestartFlagSync,
@@ -20,6 +21,7 @@ import {
 	revertPackagedArtifactsToBackupSync,
 	UPDATE_VALIDATION_WINDOW_MS,
 } from "./runnerLogic.js";
+import { prepareRuntimeCache } from "./runtimeCache.js";
 import { checkRuntimeModules, runtimeProbeFlag } from "./runtimeHealth.js";
 import {
 	createSupervisorShutdownController,
@@ -327,7 +329,10 @@ function runSupervisor(packaged) {
 
 async function main() {
 	if (process.pkg && process.argv[2] === runtimeProbeFlag) {
-		const failed = await checkRuntimeModules(process.argv[3]);
+		const directory = prepareRuntimeCache({
+			version: `v${packageInfo.version}`,
+		});
+		const failed = await checkRuntimeModules(directory);
 		process.stdout.write(failed ?? "ready", () => process.exit(failed ? 1 : 0));
 		return;
 	}

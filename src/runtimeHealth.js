@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { loadVoiceRuntime } from "./calls/audio.js";
+import { localRuntimeRequire } from "./runtimeModules.js";
 
 export const runtimePackages = [
 	"sharp",
@@ -19,7 +19,7 @@ export const runtimePackages = [
 
 export const runtimeProbeFlag = "--wa2dc-runtime-probe";
 
-// Never resolve missing sidecar packages from a checkout above the executable.
+// Never resolve missing runtime packages from a checkout above the cache.
 export function runtimeIssue(dir, version, probe = probeRuntime) {
 	let stamp;
 	try {
@@ -36,7 +36,7 @@ export function runtimeIssue(dir, version, probe = probeRuntime) {
 		stamp.arch !== process.arch
 	)
 		return "Outdated runtime or wrong platform";
-	const runtime = createRequire(path.join(dir, "package.json"));
+	const runtime = localRuntimeRequire(dir);
 	for (const name of runtimePackages) {
 		const root = path.join(dir, "node_modules", name);
 		try {
@@ -57,10 +57,10 @@ export function runtimeIssue(dir, version, probe = probeRuntime) {
 	return probe(dir);
 }
 
-// An isolated loader releases native files before a directory swap on Windows.
-// Never cache modules from the old installation in the running bridge.
-function probeRuntime(dir) {
-	const result = spawnSync(process.execPath, [runtimeProbeFlag, dir], {
+// An isolated loader releases native handles when the probe exits. The child
+// independently verifies its embedded inventory and accepts no module path.
+function probeRuntime() {
+	const result = spawnSync(process.execPath, [runtimeProbeFlag], {
 		// pkg otherwise treats the first argument as an external JS entrypoint.
 		env: { ...process.env, PKG_EXECPATH: "" },
 		encoding: "utf8",
@@ -76,7 +76,7 @@ function probeRuntime(dir) {
 }
 
 export async function checkRuntimeModules(dir) {
-	const runtime = createRequire(path.join(dir, "package.json"));
+	const runtime = localRuntimeRequire(dir);
 	let testing = "sharp";
 	try {
 		if (typeof runtime("sharp") !== "function") return testing;
@@ -84,6 +84,8 @@ export async function checkRuntimeModules(dir) {
 		runtime("canvas").createCanvas(1, 1);
 		testing = "jsdom";
 		if (typeof runtime("jsdom").JSDOM !== "function") return testing;
+		testing = "lottie-web";
+		fs.accessSync(runtime.resolve("lottie-web/build/player/lottie.js"));
 		const { voice, voip, Opus } = loadVoiceRuntime(runtime);
 		testing = "@discordjs/voice";
 		if (typeof voice.joinVoiceChannel !== "function") return testing;

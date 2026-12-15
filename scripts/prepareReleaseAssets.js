@@ -71,6 +71,7 @@ const prepareReleaseAssets = async ({
 
 	const manifest = {
 		schemaVersion: UPDATE_MANIFEST_SCHEMA_VERSION,
+		runtimeMode: "embedded",
 		version,
 		commit: commit.toLowerCase(),
 		channel,

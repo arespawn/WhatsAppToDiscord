@@ -1,9 +1,6 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
+import { runtimeRequire } from "../runtimeModules.js";
 import { loadAttachmentBuffer } from "./attachmentBuffer.js";
-
-const require = createRequire(path.resolve(process.cwd(), "package.json"));
 
 const DISCORD_STICKER_FETCH_MAX_BYTES = 8 * 1024 * 1024;
 const DISCORD_STICKER_TARGET_SIZE = 512;
@@ -13,7 +10,6 @@ const DISCORD_STICKER_WEBP_QUALITY = 72;
 const DISCORD_STICKER_WEBP_EFFORT = 4;
 const DISCORD_STICKER_LOTTIE_FORMAT = 3;
 
-let packagedRuntimeRequire = null;
 let stickerDependencyPromise = null;
 let lottieBootstrapPromise = null;
 
@@ -22,30 +18,15 @@ const normalizeMimeType = (value = "") => {
 	return value.split(";")[0].trim().toLowerCase();
 };
 
-const getStickerRuntimeRequire = () => {
-	if (!process.pkg) {
-		return require;
-	}
-	if (!packagedRuntimeRequire) {
-		const runtimePackagePath = path.join(
-			path.dirname(process.execPath),
-			"runtime",
-			"package.json",
-		);
-		packagedRuntimeRequire = createRequire(runtimePackagePath);
-	}
-	return packagedRuntimeRequire;
-};
-
 const loadStickerDependencies = async () => {
 	if (!stickerDependencyPromise) {
 		stickerDependencyPromise = (async () => {
 			try {
-				const runtimeRequire = getStickerRuntimeRequire();
-				const jsdomMod = runtimeRequire("jsdom");
-				const canvasMod = runtimeRequire("canvas");
+				const load = runtimeRequire();
+				const jsdomMod = load("jsdom");
+				const canvasMod = load("canvas");
 				const JSDOM = jsdomMod?.JSDOM || null;
-				const lottiePlayerPath = runtimeRequire.resolve(
+				const lottiePlayerPath = load.resolve(
 					"lottie-web/build/player/lottie.js",
 				);
 				if (

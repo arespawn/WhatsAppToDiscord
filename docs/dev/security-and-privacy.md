@@ -26,7 +26,8 @@ WA2DC processes Discord tokens, WhatsApp authentication material, contact identi
 - Link-preview fetching must continue to block loopback, private, link-local, and unsafe redirect targets and enforce size/time limits for pages and thumbnails.
 - `link-preview-js` is only used to parse response content that WA2DC has already fetched; do not delegate network fetching to it or bypass WA2DC's URL, DNS/IP, redirect, timeout, and size checks.
 - Signed packaged updates from `v2.5.0-beta.1` onward must verify the release manifest signature before parsing it, then validate the exact tag, channel, platform mapping, safe filenames, sizes, SHA-256 hashes, and per-asset signatures. Releases older than `2.5.0` use only the fixed legacy filename/signature contract.
-- Download the complete executable/runtime pair into a private staging directory before moving either installed artifact. Reject non-2xx responses, malformed or incomplete manifests, unsafe names, mismatches, and missing/bad signatures without touching the installation; restore matching backups on any later install failure.
+- Stage and verify the executable before installation. Only a signed manifest with `runtimeMode` set to `embedded` permits skipping the legacy archive download. Reject incomplete manifests, mismatches and invalid signatures. Restore matching backups on installation failure.
+- The executable contains the cache inventory. Reject links, unlisted files, path traversal, wrong permissions and digest mismatches. Never resolve a missing packaged dependency from the working directory. Keep cache directories private to the service account.
 - The local download server defaults to loopback. Binding publicly requires explicit operator configuration; path-safe signed URLs do not replace authentication, firewalling, TLS, expiry, or reverse-proxy controls.
 - Do not introduce new outbound services, analytics, or telemetry without explicit documentation and operator control.
 

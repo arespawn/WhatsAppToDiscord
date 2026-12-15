@@ -13,7 +13,7 @@ Preferred checks before handoff:
 - `npm test` for the full Node test suite
 - `npm run bundle` for runtime bundle compatibility
 - `WA2DC_SMOKE_TEST=1 node src/index.js` for startup-sensitive changes
-- `npm run build:bin:smoke` when packaging or runtime-sidecar behavior changes
+- `npm run build:bin:smoke` when packaging or runtime cache behavior changes
 
 `npm test` explicitly selects `tests/*.test.js`. This prevents Node's recursive discovery from running ignored local testing installations or duplicate snapshots. Add maintained test files directly under `tests/` with the `.test.js` suffix.
 
@@ -84,13 +84,10 @@ Keep these checks dependency-free and network-free. External links are verified 
 - `npm run bundle:pkg` bundles the same entry to pkg-safe CJS `out.cjs`; avoid base64 data-URL bootstraps that inflate packaged stacks and startup heap.
 - Both bundles remove whitespace and comments while preserving identifier names; generated artifacts remain disposable.
 - `@yao-pkg/pkg` is pinned by the build scripts/workflow and packages `out.cjs` with `--no-bytecode`.
-- Builds stage `build/runtime/` for `sharp`, `canvas`, `jsdom`, and `lottie-web`.
-- Release automation publishes a signed `${binary}.runtime.tar.gz` for every packaged binary.
-- Runtime archives preserve only relative symbolic links that resolve inside `runtime/`; archive creation fails on absolute, escaping, or dangling links.
-- Releases from `v2.5.0-beta.1` onward publish a signed schema-1 update manifest containing the release tag, commit, channel, exact sizes, SHA-256 hashes, and per-asset signature names for all four targets.
-- Packaged startup may download and verify the matching sidecar when `runtime/` is missing or unusable.
-- `/update` downloads the complete executable/runtime pair to a private staging directory and verifies the signed manifest, sizes, hashes, and per-asset RSA signatures before modifying the installation. Rollback treats both artifacts as one versioned unit.
-- Cross-filesystem sidecar installation preserves relative symbolic-link targets instead of binding them to the temporary extraction directory.
+- Build on each native target after `npm ci`. The embedded payload includes the patched Baileys copy, VoIP and Signal WASM, Opus, DAVE, data channels and media libraries. Validate a standalone executable copied out of the checkout with a fresh cache.
+- Signed schema-1 manifests retain the complete four-target map, tag, commit, channel, sizes, SHA-256 digests and signature filenames. The signed `runtimeMode` field selects `embedded`. Unknown modes fail validation.
+- Each `.runtime.tar.gz` contains only a compatibility `runtime/package.json` for older updaters. Sign it as before. New clients fetch and verify only the executable for embedded releases. Absent mode means the legacy pair, with both signatures required. Test manual and watchdog rollback across the migration.
+
 - `process.pkg` is the supported packaged/source runtime distinction.
 
 ### Runtime security validation
@@ -101,7 +98,7 @@ If patched packaged artifacts are unavailable, the operator fallback is the docu
 
 ## Packaged call checks
 
-Run `node --test tests/callRelay.test.js tests/calls.test.js` for the native loopback, cancellation, retry, voice and room checks. The loopback test substitutes a local peer for the remote answer. Run `npm run build:bin:smoke` with the matching runtime beside the executable. Verify the packaged voice engine and offline relay offer checks both pass. These checks do not contact WhatsApp.
+Run `node --test tests/callRelay.test.js tests/calls.test.js` for the native loopback, cancellation, retry, voice and room checks. The loopback test substitutes a local peer for the remote answer. Run `npm run build:bin:smoke` from the checkout. Verify the packaged voice engine and offline relay offer checks both pass. These checks do not contact WhatsApp.
 
 For a relay change, check a loopback peer that advertises 3478 and responds only on 3480. Verify `remoteCandidates: 2`, `selectedPath: web` and encrypted data in both directions. Repeat with only 3478 responding, then with 3480 advertised and listening. Those cases should select `advertised`. The last case must have only one candidate. Do not send synthetic traffic to real WhatsApp relays.
 
@@ -110,7 +107,7 @@ Before publishing changes to the call stack, test the local macOS package. Use t
 1. Place an outgoing direct call from Discord. Answer an incoming direct call in Discord separately.
 2. Keep each connected for at least 60 seconds after answer. Confirm both people can repeat distinct phrases, pause and resume. Check `bridgeStarted` and the input and output counters in both directions. Relay packets alone do not prove audibility.
 3. End one call from the phone and one from Discord. Check that both ends disconnect, the private room closes, the card updates once and another call works.
-4. For a failure, compare the last `relaySummary` per attempt, the media counters and the bridge status. Keep the previous matching executable and runtime for rollback. Repeat locally after correcting the failing step.
+4. For a failure, compare the last `relaySummary` per attempt, the media counters and the bridge status. Keep the previous executable and any legacy runtime for rollback. Repeat locally after correcting the failing step.
 
 ## Baileys compatibility
 
@@ -120,7 +117,7 @@ The Baileys logger must expose a string `level` on both the parent and child log
 
 The [7.2.3 release](https://baileys.wiki/release-notes/v7-2-3) uses existing sessions and the stored edge route. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
 
-The 11 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before sidecar recovery.
+The 11 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before cache initialization.
 
 Compatibility coverage includes the following.
 
@@ -145,9 +142,9 @@ Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatest
 
 ## Dependency and artifact rules
 
-When changing dependencies, verify ESM bundle, pkg CJS bundle, native/dynamic assets, and sidecar install/update/rollback paths. Packages with top-level `await`, runtime filesystem lookup, or native addons require explicit packaged verification.
+When changing dependencies, verify ESM bundle, pkg CJS bundle, native/dynamic assets, and offline install, updates and rollback. Packages with top-level `await`, runtime filesystem lookup, or native addons require explicit packaged verification.
 
-Discord REST intentionally uses Undici 6 through the `undici6` alias and the matching `discord.js` / `@discordjs/rest` overrides. Keep those on the same patched 6.x version while updating the application's Undici 7 independently. Baileys 7.2.1 removed its `music-metadata` dependency, so both related overrides were removed. Audit every installed copy, including transitive dependencies and the generated runtime sidecar.
+Discord REST intentionally uses Undici 6 through the `undici6` alias and the matching `discord.js` / `@discordjs/rest` overrides. Keep those on the same patched 6.x version while updating the application's Undici 7 independently. Baileys 7.2.1 removed its `music-metadata` dependency, so both related overrides were removed. Audit every installed copy, including transitive dependencies and the embedded dependency graph.
 
 Generated `out.js`, `out.cjs`, and `build/` artifacts must not be edited or committed manually.
 

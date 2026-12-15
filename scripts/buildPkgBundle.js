@@ -4,8 +4,7 @@ import esbuild from "esbuild";
 
 const esm = process.argv.includes("--esm");
 
-// Signal initializes before the runtime sidecar can be bootstrapped. Embed
-// both WASM variants so a standalone binary can still repair its sidecar.
+// Signal initializes before the embedded runtime cache. Include both WASM variants.
 const coreAssets = {
 	name: "baileys-core-assets",
 	setup(build) {
@@ -69,7 +68,8 @@ await esbuild.build({
 	minifyWhitespace: true,
 	platform: "node",
 	format: esm ? "esm" : "cjs",
-	external: esm ? ["sharp", "link-preview-js"] : ["sharp"],
+	external: esm ? ["sharp", "link-preview-js"] : [],
+	...(!esm && { alias: { sharp: "./src/internal/packagedSharp.js" } }),
 	target: "node24",
 	outfile: esm ? "out.js" : "out.cjs",
 	plugins: [coreAssets, greetings],

@@ -546,7 +546,7 @@ Usage: `/updatechannel channel:<stable|unstable>`
 
 ### `/update`
 
-Install the available signed update on a supported packaged binary. The executable and matching runtime sidecar are updated together. Unsupported source and Docker installs receive manual-update guidance.
+Install the available signed update on a supported packaged binary. New releases include media and calling libraries inside the executable. Unsupported source and Docker installs receive manual-update guidance.
 
 Usage: `/update`
 
@@ -564,7 +564,7 @@ Usage: `/skipupdate`
 
 ### `/rollback`
 
-Restore the previous packaged executable and runtime sidecar when a backup is available. Docker and source deployments must roll back using their normal deployment tools.
+Restore the previous packaged executable and any matching legacy runtime when a backup is available. Docker and source deployments must roll back using their normal deployment tools.
 
 Usage: `/rollback`
 

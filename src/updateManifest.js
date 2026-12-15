@@ -146,6 +146,8 @@ const validateUpdateManifest = (
 	if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
 		throw new Error("Update manifest must be an object.");
 	}
+	if (manifest.runtimeMode !== undefined && manifest.runtimeMode !== "embedded")
+		throw new Error("Unsupported update runtime mode.");
 	if (manifest.schemaVersion !== UPDATE_MANIFEST_SCHEMA_VERSION) {
 		throw new Error("Unsupported update manifest schema version.");
 	}
@@ -198,7 +200,9 @@ const validateUpdateManifest = (
 	if (!RELEASE_TARGETS[platformKey] || !selected) {
 		throw new Error(`No signed update is available for ${platformKey}.`);
 	}
-	return selected;
+	return manifest.runtimeMode === "embedded"
+		? { ...selected, runtimeMode: "embedded" }
+		: selected;
 };
 
 const sha256File = async (filePath) => {

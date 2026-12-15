@@ -60,8 +60,8 @@ The app may create/use:
 - `terminal.log`
 - `crash-report.txt`
 - `restart.flag`
-- packaged `runtime/` and `runtime.oldVersion/`
-- packaged `${executable}.oldVersion`
+- private packaged cache, legacy `runtime/` and `runtime.oldVersion/`
+- packaged executable backups (`.oldVersion` and `.oldVersion.embedded`)
 
 If your change affects these files or their semantics, update `docs/dev/storage-and-side-effects.md`.
 

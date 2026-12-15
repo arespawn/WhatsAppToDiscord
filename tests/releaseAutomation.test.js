@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import * as tar from "tar";
-
+import packageInfo from "../package.json" with { type: "json" };
 import { buildRuntimeArchive } from "../scripts/buildRuntimeArchive.js";
 import {
 	normalizeStableChangelog,
@@ -17,6 +17,7 @@ import {
 	getSemverBumpForPrTitle,
 	isConventionalPrTitle,
 } from "../scripts/validatePrTitle.js";
+import { removeLegacyMarker } from "../src/legacyRuntime.js";
 import {
 	compareVersionTags,
 	getReleaseTarget,
@@ -61,89 +62,22 @@ test("SemVer policy orders prereleases and requires manifests from 2.5", () => {
 	assert.equal(requiresUpdateManifest("v3.0.0"), true);
 });
 
-test("runtime archive builder preserves relative in-tree symbolic links", {
-	skip: process.platform === "win32",
-}, async () => {
-	const directory = await fs.mkdtemp(
-		path.join(os.tmpdir(), "wa2dc-runtime-archive-test-"),
-	);
-	const sourceRuntimeDir = path.join(directory, "source-runtime");
-	const extractedRoot = path.join(directory, "extracted");
-	const archivePath = path.join(directory, "runtime.tar.gz");
-	const binDirectory = path.join(sourceRuntimeDir, "node_modules", ".bin");
-	const packageBinDirectory = path.join(
-		sourceRuntimeDir,
-		"node_modules",
-		"prebuild-install",
-	);
-	try {
-		await fs.mkdir(binDirectory, { recursive: true });
-		await fs.mkdir(packageBinDirectory, { recursive: true });
-		await fs.writeFile(
-			path.join(sourceRuntimeDir, "package.json"),
-			'{"private":true}\n',
-		);
-		await fs.writeFile(path.join(packageBinDirectory, "bin.js"), "bin\n");
-		await fs.symlink(
-			"../prebuild-install/bin.js",
-			path.join(binDirectory, "prebuild-install"),
-		);
-
-		await buildRuntimeArchive({
-			outputPath: archivePath,
-			sourceRuntimeDir,
-		});
-		await fs.mkdir(extractedRoot);
-		await tar.extract({ cwd: extractedRoot, file: archivePath, strict: true });
-		assert.equal(
-			await fs.readlink(
-				path.join(
-					extractedRoot,
-					"runtime",
-					"node_modules",
-					".bin",
-					"prebuild-install",
-				),
-			),
-			"../prebuild-install/bin.js",
-		);
-	} finally {
-		await fs.rm(directory, { recursive: true, force: true });
-	}
-});
-
-test("runtime archive builder rejects absolute symbolic links", {
-	skip: process.platform === "win32",
-}, async () => {
-	const directory = await fs.mkdtemp(
-		path.join(os.tmpdir(), "wa2dc-runtime-archive-invalid-"),
-	);
-	const sourceRuntimeDir = path.join(directory, "source-runtime");
-	const archivePath = path.join(directory, "runtime.tar.gz");
-	const binDirectory = path.join(sourceRuntimeDir, "node_modules", ".bin");
-	const packageBin = path.join(
-		sourceRuntimeDir,
-		"node_modules",
-		"prebuild-install",
-		"bin.js",
-	);
-	try {
-		await fs.mkdir(binDirectory, { recursive: true });
-		await fs.mkdir(path.dirname(packageBin), { recursive: true });
-		await fs.writeFile(
-			path.join(sourceRuntimeDir, "package.json"),
-			'{"private":true}\n',
-		);
-		await fs.writeFile(packageBin, "bin\n");
-		await fs.symlink(packageBin, path.join(binDirectory, "prebuild-install"));
-
-		await assert.rejects(
-			() => buildRuntimeArchive({ outputPath: archivePath, sourceRuntimeDir }),
-			/absolute symbolic link/u,
-		);
-	} finally {
-		await fs.rm(directory, { recursive: true, force: true });
-	}
+test("older updaters receive just a marker, and cleanup never touches other files", async (t) => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "wa2dc-marker-test-"));
+	t.after(() => fs.rm(root, { recursive: true, force: true }));
+	const file = path.join(root, "runtime.tar.gz");
+	const exe = path.join(root, "WA2DC");
+	const version = `v${packageInfo.version}`;
+	await buildRuntimeArchive(file);
+	await tar.extract({ file, cwd: root });
+	const dir = path.join(root, "runtime");
+	assert.deepEqual(await fs.readdir(dir), ["package.json"]);
+	assert.equal(removeLegacyMarker("v0.0.0", exe), false);
+	await fs.writeFile(path.join(dir, "other"), "keep");
+	assert.equal(removeLegacyMarker(version, exe), false);
+	await fs.unlink(path.join(dir, "other"));
+	assert.equal(removeLegacyMarker(version, exe), true);
+	assert.equal(removeLegacyMarker(version, exe), false);
 });
 
 test("stable changelog notes aggregate matching beta entries without housekeeping", () => {
@@ -269,6 +203,7 @@ test("release asset preparation creates deterministic checksums and a signed man
 			arch: "x64",
 		});
 		assert.equal(selected.executable.name, "WA2DC-Linux");
+		assert.equal(selected.runtimeMode, "embedded");
 		assert.equal(
 			await fs.readFile(path.join(directory, "WA2DC-Linux.sha256"), "utf8"),
 			`${selected.executable.sha256}  WA2DC-Linux\n`,

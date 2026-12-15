@@ -11,7 +11,12 @@ const require = createRequire(import.meta.url);
 const RUNTIME_SIDECAR_PACKAGE = Object.freeze({
 	private: true,
 	description: "WA2DC packaged runtime sidecar",
-	overrides: { ws: "8.23.1", protobufjs: "7.6.6", "css-what": "8.1.0" },
+	overrides: {
+		ws: "8.23.2",
+		"prism-media": { opusscript: "0.1.1" },
+		protobufjs: "7.6.6",
+		"css-what": "8.1.0",
+	},
 });
 
 const getBin = (name) => (process.platform === "win32" ? `${name}.cmd` : name);

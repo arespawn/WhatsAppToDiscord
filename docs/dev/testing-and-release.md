@@ -152,3 +152,9 @@ Discord REST intentionally uses Undici 6 through the `undici6` alias and the mat
 Generated `out.js`, `out.cjs`, and `build/` artifacts must not be edited or committed manually.
 
 The Docker build context is an allowlist of runtime source, package manifests, the license, entrypoint, and Baileys postinstall patch. Tests, local testing installations, logs, storage, generated bundles, and release tooling stay outside the context and final runtime layer.
+
+### Dependency review
+
+The lockfile pins the packaging CLI as a development tool. Use its standard Node 24 target and verify the actual embedded release independently of the build host. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code. Only an explicit local `WA2DC_PKG_PACKAGE` override uses npx.
+
+Keep the Prism Media Opus peer aligned with the direct OpusScript pin. Its declared optional peer range predates the codec used by the bridge. Test both 16 kHz mono and 48 kHz stereo. The Baileys link preview peer uses the application's parser. Keep the protobuf, ws, lodash, tar-fs and css-what overrides until all relevant parents resolve compatible patched versions. Check with `npm ls --all` and `npm audit`, including development tools.

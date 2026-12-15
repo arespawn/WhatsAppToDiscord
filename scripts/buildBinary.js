@@ -8,7 +8,7 @@ import {
 	run,
 } from "./runtimeSidecar.js";
 
-const PKG_PACKAGE_SPEC = process.env.WA2DC_PKG_PACKAGE || "@yao-pkg/pkg@6.23.0";
+const customPkg = process.env.WA2DC_PKG_PACKAGE;
 
 function platformToPkgOs(platform) {
 	if (platform === "win32") return "win";
@@ -67,8 +67,7 @@ const runtimeSidecarPackageSpecs = getRuntimeSidecarPackageSpecs();
 run(getBin("npm"), ["run", "bundle:pkg"]);
 
 const pkgArgs = [
-	"-y",
-	PKG_PACKAGE_SPEC,
+	...(customPkg ? ["-y", customPkg] : []),
 	pkgEntrypoint,
 	"-t",
 	target,
@@ -82,7 +81,7 @@ const pkgArgs = [
 	"*",
 ];
 
-run(getBin("npx"), pkgArgs);
+run(getBin(customPkg ? "npx" : "pkg"), pkgArgs);
 prepareRuntimeSidecar(runtimeSidecarDir, runtimeSidecarPackageSpecs);
 
 if (shouldSmokeTest) {

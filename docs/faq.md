@@ -102,6 +102,8 @@ WA2DC uses `sharp` to normalize unsupported static images. If the library is una
 
 Static and animated sticker conversion uses `sharp`, `canvas`, `jsdom` and `lottie-web`. For packaged builds, check the [runtime cache](#how-do-i-refresh-the-packaged-runtime) and the startup log.
 
+Discord Lottie animations keep the full loop up to 10 seconds. WA2DC targets up to 60 fps and combines identical frames. Complex animations may show a small transparent border or fewer frames to fit WhatsApp’s sticker size limit.
+
 ### Some WhatsApp stickers fail to download for Discord
 
 Older releases can fail on stickers sent from WhatsApp Web/Desktop because their download metadata uses an obsolete WhatsApp host. Upgrade to a release containing the [sticker download fix](https://github.com/arespawn/WhatsAppToDiscord/issues/321). If downloads still fail, check the staging warning in `logs.txt`; `causeErrorCode` can identify a network failure without exposing the media URL. An attachment that uploads but displays “Image failed to load” may have a separate format problem.

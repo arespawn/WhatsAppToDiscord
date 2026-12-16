@@ -355,12 +355,9 @@ function registerForwarding(
 		) {
 			return;
 		}
-		const mappedMessageIds = collectMappedWhatsAppIdsForDiscordMessage(
-			reaction.message.id,
-		);
 		let messageId =
 			normalizeBridgeMessageId(state.lastMessages?.[reaction.message.id]) ||
-			mappedMessageIds[0] ||
+			collectMappedWhatsAppIdsForDiscordMessage(reaction.message.id)[0] ||
 			null;
 		if (messageId) {
 			state.lastMessages[reaction.message.id] = messageId;

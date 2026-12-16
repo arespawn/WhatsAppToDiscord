@@ -406,6 +406,13 @@ const sqliteStore = {
     `).run(cacheKey, this._encodeStoredValue(value), expiresAt, now);
 	},
 
+	writeAndPruneMessage(cacheKey, value, expiresAt, maxEntries) {
+		this.transaction(() => {
+			this.setMessageStore(cacheKey, value, expiresAt);
+			this.pruneMessageStore(maxEntries);
+		});
+	},
+
 	pruneMessageStore(maxEntries) {
 		const now = Date.now();
 		this._prepare("DELETE FROM message_store WHERE expires_at <= ?").run(now);

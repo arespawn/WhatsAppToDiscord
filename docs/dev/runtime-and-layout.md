@@ -33,6 +33,8 @@ The official Docker entrypoint starts `src/index.js` directly and relies on the 
 - Prefer `fetchLatestWaWebVersion()` for fresh pairing, falling back to `fetchLatestBaileysVersion()` only when the live lookup fails.
 - Keep the Baileys install patches and [compatibility tests](testing-and-release.md#baileys-compatibility) in sync. WA2DC skips both startup buffers when recent history is disabled. Leave the upstream reconnect timing intact for sockets that request history.
 
+On reconnect, consume the local Baileys LID batch as an array of LID and phone pairs. Only unresolved saved chats need an individual lookup. Discord startup checks each distinct linked host or target once per repair pass, retaining links on transient access failures.
+
 ## Module ownership
 
 Runtime and configuration:

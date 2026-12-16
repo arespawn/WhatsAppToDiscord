@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { discardWebhook } from "../discord/webhookClients.js";
 import state from "../state.js";
 import storage from "../storage.js";
 
@@ -41,7 +42,18 @@ const ensurePrivacySaltKey = () => {
 	return Buffer.from(secret, "base64url");
 };
 
+// Commands replace the array on edits. Keep membership tied to that exact snapshot.
+const whitelistIndex = new WeakMap();
 const identity = {
+	whitelistMembers(list) {
+		let members = whitelistIndex.get(list);
+		if (!members) {
+			Object.freeze(list);
+			members = new Set(list.map(this.formatJid).filter(Boolean));
+			whitelistIndex.set(list, members);
+		}
+		return members;
+	},
 	jidToPhone(jid = "") {
 		if (!jid) return "";
 		return String(jid).split(":")[0].split("@")[0];
@@ -140,18 +152,31 @@ const identity = {
 			}
 			delete container[legacy];
 		};
+		// If the destination already has its own link, don't move a different
+		// webhook there just because it hasn't received a message yet.
+		if (
+			state.goccRuns[legacy] &&
+			(state.chats[fresh] || state.goccRuns[fresh]) &&
+			state.goccRuns[legacy] !== state.goccRuns[fresh]
+		) {
+			discardWebhook(legacy);
+		} else {
+			migrateKey(state.goccRuns);
+		}
 		migrateKey(state.chats);
 		migrateKey(state.contacts);
-		migrateKey(state.goccRuns);
 		migrateKey(state.settings?.WhatsAppDiscordMentionLinks);
 		migrateKey(state.settings?.CustomContactAvatars);
 		const whitelist = state.settings?.Whitelist;
 		if (Array.isArray(whitelist) && whitelist.length) {
-			const normalized = whitelist.map((jid) => {
-				const formatted = this.formatJid(jid);
-				return formatted === legacy ? fresh : formatted;
-			});
-			state.settings.Whitelist = [...new Set(normalized.filter(Boolean))];
+			const members = this.whitelistMembers(whitelist);
+			if (members.has(legacy)) {
+				state.settings.Whitelist = [
+					...new Set(
+						Array.from(members, (jid) => (jid === legacy ? fresh : jid)),
+					),
+				];
+			}
 		}
 	},
 	resolveKnownJid(...candidates) {
@@ -344,7 +369,7 @@ const identity = {
 		);
 		return this.resolveKnownJid(primary, alternate);
 	},
-	async getSenderJid(rawMsg, fromMe) {
+	async getSenderJid(rawMsg, fromMe, channelJid) {
 		if (fromMe) {
 			return this.formatJid(state.waClient.user.id);
 		}
@@ -359,6 +384,7 @@ const identity = {
 		);
 		const resolved = this.resolveKnownJid(primary, alternate);
 		if (resolved) return resolved;
+		if (channelJid) return channelJid;
 		const [chatCandidatePrimary, chatCandidateAlternate] =
 			this.getChatJidCandidates(rawMsg);
 		const [chatPrimary, chatAlternate] = await this.hydrateJidPair(
@@ -371,9 +397,9 @@ const identity = {
 			chatAlternate
 		);
 	},
-	async getSenderName(rawMsg) {
+	async getSenderName(rawMsg, senderJid) {
 		return this.jidToName(
-			await this.getSenderJid(rawMsg, rawMsg.key.fromMe),
+			senderJid ?? (await this.getSenderJid(rawMsg, rawMsg.key.fromMe)),
 			rawMsg.pushName,
 		);
 	},

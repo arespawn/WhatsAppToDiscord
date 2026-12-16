@@ -92,6 +92,10 @@ WA2DC sends mono Ogg Opus voice notes directly. Install `ffmpeg` for other forma
 
 Run `/waaudiomp3 enabled:true` and install `ffmpeg`. If conversion is unavailable or fails, WA2DC preserves the original attachment.
 
+### A Discord video arrives as a file
+
+For QuickTime (.mov) clips up to 25 MiB, WA2DC tries to put the video and sound into an MP4 without re-encoding them. This uses the built-in converter on macOS or FFmpeg on other systems. If the clip is larger, conversion fails or the resulting video is not H.264, the original is sent as a document. To send a video inline, try an H.264 MP4 with AAC audio.
+
 ### A WhatsApp GIF arrives as a video
 
 WhatsApp represents GIF playback as a video payload. WA2DC uses `ffmpeg` to create a real Discord GIF when available and otherwise sends the original video.

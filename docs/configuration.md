@@ -72,6 +72,8 @@ The executable includes native media and voice libraries. At startup WA2DC verif
 
 To relocate the cache, set `WA2DC_CACHE_DIR` to an absolute parent directory. WA2DC creates its own `wa2dc` subdirectory. Keep `storage/` separate. The cache holds code and native libraries and can be rebuilt without pairing again.
 
+QuickTime video remuxing uses the built-in avconvert tool on macOS and FFmpeg on other platforms. Without a converter, MOV clips are sent as documents.
+
 The official Docker image contains the native image/sticker libraries but does not currently include optional `ffmpeg`. Build a custom image if those conversions are required in Docker.
 
 ## Local download server safety

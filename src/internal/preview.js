@@ -368,6 +368,7 @@ const fetchPreviewBuffer = async (
 	{
 		maxBytes = LINK_PREVIEW_THUMB_MAX_BYTES,
 		accept = "image/*,*/*;q=0.8",
+		signal,
 	} = {},
 ) => {
 	let currentUrl = url;
@@ -375,16 +376,11 @@ const fetchPreviewBuffer = async (
 
 	for (;;) {
 		validatePreviewTargetUrl(currentUrl);
-		const controller = new AbortController();
-		const timeout = setTimeout(
-			() => controller.abort(),
-			LINK_PREVIEW_FETCH_TIMEOUT_MS,
-		);
 		try {
 			const response = await fetch(currentUrl, {
 				dispatcher: linkPreviewDispatcher,
 				redirect: "manual",
-				signal: controller.signal,
+				signal: signal ?? AbortSignal.timeout(LINK_PREVIEW_FETCH_TIMEOUT_MS),
 				headers: {
 					"user-agent": "WA2DC-LinkPreview",
 					accept,
@@ -427,12 +423,14 @@ const fetchPreviewBuffer = async (
 			const buffer = await readBodyWithLimit(response.body, maxBytes);
 			return { url: currentUrl, headers, buffer };
 		} catch (err) {
-			if (err?.name === "AbortError" || err?.code === "ABORT_ERR") {
+			if (
+				err?.name === "TimeoutError" ||
+				err?.name === "AbortError" ||
+				err?.code === "ABORT_ERR"
+			) {
 				throw new Error("Request timeout");
 			}
 			throw err;
-		} finally {
-			clearTimeout(timeout);
 		}
 	}
 };

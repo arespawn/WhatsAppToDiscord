@@ -70,7 +70,9 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Deduplicate Discord animated uploads/provider embeds and prefer the true animated candidate over static previews.
 - Convert WhatsApp `gifPlayback` video to a Discord GIF when `ffmpeg` is available; preserve the original video on failure.
 - Preserve WhatsApp audio by default. Convert to MP3 only when configured and fall back to the original attachment.
-- Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available.
+- Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available. Keep zero-scale Lottie layers invisible without passing a singular transform to the native canvas. The packaged smoke test exercises that case.
+
+Discord Lottie stickers sample the full timeline at up to 60 fps, 180 frames and 10 seconds. Compute millisecond delays from frame boundaries. Merge identical frames and keep their duration. Render one animation at a time and keep at most six successful conversions by content hash. Dense clips use a 32-pixel inset on the 512-pixel canvas. Reduce the sample count if the lossless WebP exceeds the [WhatsApp sticker size guideline](https://github.com/WhatsApp/stickers/blob/main/Android/README.md).
 - Keep Discord-to-WhatsApp bare-URL normalization narrow enough that email addresses remain unchanged.
 
 ## WhatsApp Status

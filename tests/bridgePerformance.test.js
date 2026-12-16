@@ -6,6 +6,7 @@ import { createMessageContext } from "../src/discord/messageContext.js";
 import messageStore from "../src/messageStore.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
+import { migrateLegacyChats } from "../src/whatsapp/contacts.js";
 import { registerIncomingMessages } from "../src/whatsapp/inbound.js";
 
 const pn = "12345678@s.whatsapp.net";
@@ -130,4 +131,56 @@ test("reaction hits avoid scanning album aliases and misses still recover them",
 	state.lastMessages = { alias: "dc" };
 	await react(reaction, { id: "person" });
 	assert.deepEqual(sent, ["wa", "alias"]);
+});
+
+test("reconnect consumes Baileys pairs and falls back only for unresolved LIDs", async (t) => {
+	state.chats = {
+		[lid]: { channelId: "1" },
+		"42@lid": { channelId: "2" },
+		"43@lid": { channelId: "3" },
+	};
+	const lookup = t.mock.fn(async (id) =>
+		id === "42@lid" ? "12345@s.whatsapp.net" : null,
+	);
+	await migrateLegacyChats({
+		signalRepository: {
+			lidMapping: {
+				getPNsForLIDs: async () => [
+					{ lid, pn: "12345678:0@s.whatsapp.net" },
+					{ lid: "43@lid", pn: "77@g.us" },
+				],
+				getPNForLID: lookup,
+			},
+		},
+	});
+	assert.deepEqual(
+		lookup.mock.calls.map((c) => c.arguments[0]),
+		["42@lid", "43@lid"],
+	);
+	assert.deepEqual(state.chats, {
+		[pn]: { channelId: "1" },
+		"12345@s.whatsapp.net": { channelId: "2" },
+		"43@lid": { channelId: "3" },
+	});
+});
+
+test("one failed LID lookup does not block the rest after a batch failure", async () => {
+	state.chats = { "42@lid": { channelId: "1" }, [lid]: { channelId: "2" } };
+	await migrateLegacyChats({
+		signalRepository: {
+			lidMapping: {
+				async getPNsForLIDs() {
+					throw new Error("offline");
+				},
+				async getPNForLID(id) {
+					if (id === lid) return pn;
+					throw new Error("missing");
+				},
+			},
+		},
+	});
+	assert.deepEqual(state.chats, {
+		"42@lid": { channelId: "1" },
+		[pn]: { channelId: "2" },
+	});
 });

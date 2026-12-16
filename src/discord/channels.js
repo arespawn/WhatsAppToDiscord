@@ -599,14 +599,20 @@ const createChannels = (whatsapp) => {
 					return error.code === 10003;
 				}
 			};
+			// A regular chat has the same host and target. Forum threads share a host.
+			const checks = new Map();
+			const checkDeleted = (id) => {
+				if (!checks.has(id)) checks.set(id, isDeleted(id));
+				return checks.get(id);
+			};
 			for (const [jid, chatLink] of Object.entries(state.chats)) {
 				const hostChannelId = getChatHostChannelId(chatLink);
 				const targetChannelId = getChatTargetChannelId(chatLink);
 				const deleted = await Promise.all([
-					isDeleted(hostChannelId),
-					isDeleted(targetChannelId),
+					checkDeleted(hostChannelId),
+					checkDeleted(targetChannelId),
 				]);
-				if (deleted.some(Boolean)) {
+				if (deleted.some(Boolean) && state.chats[jid] === chatLink) {
 					delete state.chats[jid];
 				}
 			}
@@ -622,18 +628,27 @@ const createChannels = (whatsapp) => {
 				}
 			}
 
+			const linked = new Set();
+			for (const link of Object.values(state.chats)) {
+				linked.add(getChatHostChannelId(link));
+				linked.add(getChatTargetChannelId(link));
+			}
 			for (const [, channel] of guild.channels.cache) {
 				if (
 					channel.id !== state.settings.ControlChannelID &&
 					state.settings.Categories.includes(channel.parentId) &&
-					!this.channelIdToJid(channel.id) &&
-					!this.hostChannelIdToJids(channel.id).length &&
+					!linked.has(channel.id) &&
 					!this.isManagedThreadHostChannel(channel) &&
 					channel
 						.permissionsFor(guild.members.me)
 						?.has(discordJs.PermissionFlagsBits.ManageChannels)
 				) {
-					await channel.edit({ parent: null });
+					// A link may have been added during an earlier Discord edit.
+					if (
+						!this.channelIdToJid(channel.id) &&
+						!this.hostChannelIdToJids(channel.id).length
+					)
+						await channel.edit({ parent: null });
 				}
 			}
 		},

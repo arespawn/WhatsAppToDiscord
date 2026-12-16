@@ -9,23 +9,30 @@ const migrateLegacyChats = async (client) => {
 		jid.endsWith("@lid"),
 	);
 	if (!lidJids.length) return;
+	// Baileys returns an array of pairs, not a dictionary indexed by LID.
+	const byLid = new Map();
 	try {
-		const mappings =
-			typeof store.getPNsForLIDs === "function"
-				? await store.getPNsForLIDs(lidJids)
-				: {};
-		for (const lidJid of lidJids) {
-			let pnJid = mappings?.[lidJid];
-			if (!pnJid && typeof store.getPNForLID === "function") {
-				pnJid = await store.getPNForLID(lidJid);
-			}
-			const formattedPn = utils.whatsapp.formatJid(pnJid);
-			if (formattedPn && utils.whatsapp.isPhoneJid(formattedPn)) {
-				utils.whatsapp.migrateLegacyJid(lidJid, formattedPn);
-			}
+		const pairs = await store.getPNsForLIDs?.(lidJids);
+		for (const { lid, pn } of pairs ?? []) {
+			const phone = utils.whatsapp.formatJid(pn);
+			if (phone && utils.whatsapp.isPhoneJid(phone)) byLid.set(lid, phone);
 		}
 	} catch (err) {
-		state.logger?.warn({ err }, "Failed to migrate LID chats to PNs");
+		state.logger?.warn(
+			{ err },
+			"Bulk LID lookup failed, checking saved chats individually",
+		);
+	}
+	for (const lid of lidJids) {
+		try {
+			const phone =
+				byLid.get(lid) ??
+				utils.whatsapp.formatJid(await store.getPNForLID?.(lid));
+			if (phone && utils.whatsapp.isPhoneJid(phone))
+				utils.whatsapp.migrateLegacyJid(lid, phone);
+		} catch (err) {
+			state.logger?.warn({ err }, "Failed to migrate a saved LID chat");
+		}
 	}
 };
 

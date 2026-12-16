@@ -230,3 +230,44 @@ test("/permissions is limited to control-channel admins and rechecks the current
 		/has the permissions it needs/,
 	);
 });
+
+test("repair checks a shared host once and keeps newly linked channels in place", async (t) => {
+	const { guild, control, logger } = makeGuild();
+	const previous = {
+		settings: state.settings,
+		logger: state.logger,
+		chats: state.chats,
+	};
+	t.after(() => Object.assign(state, previous));
+	state.logger = logger;
+	state.settings = { ...settings, Categories: ["800"] };
+	state.chats = {
+		direct: { channelId: "600" },
+		a: { channelId: "700", threadId: "701" },
+		b: { channelId: "700", threadId: "702" },
+	};
+	control.id = "123";
+	control.edit = async () => {};
+	guild.channels.cache.set("800", { id: "800" });
+	const edits = [],
+		fetched = [];
+	for (const id of ["600", "700", "701", "702", "900", "901"])
+		guild.channels.cache.set(id, {
+			id,
+			parentId: "800",
+			permissionsFor: control.permissionsFor,
+			async edit() {
+				edits.push(id);
+				state.chats.late = { channelId: "901" };
+			},
+		});
+	guild.channels.fetch = async (id) => {
+		fetched.push(id);
+		return id ? guild.channels.cache.get(id) : guild.channels.cache;
+	};
+	t.mock.method(utils.discord, "getGuild", async () => guild);
+	await utils.discord.repairChannels();
+	for (const id of ["600", "700", "701", "702"])
+		assert.equal(fetched.filter((other) => other === id).length, 1);
+	assert.deepEqual(edits, ["900"]);
+});

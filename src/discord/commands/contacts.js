@@ -304,7 +304,7 @@ const contactsCommands = {
 
 			const normalized = utils.whatsapp.formatJid(jid);
 			if (normalized && !state.settings.Whitelist.includes(normalized)) {
-				state.settings.Whitelist.push(normalized);
+				state.settings.Whitelist = [...state.settings.Whitelist, normalized];
 			}
 			await ctx.reply("Added to the whitelist!");
 		},

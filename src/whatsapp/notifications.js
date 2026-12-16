@@ -1,6 +1,7 @@
 import { calls } from "../calls/bridge.js";
 import state from "../state.js";
 import utils from "../utils.js";
+import { cachedPicture, profilePicture } from "./profilePictures.js";
 
 function registerNotifications({ client, onEvent, onSocket }) {
 	onEvent("call", async (callEvents) => {
@@ -26,12 +27,11 @@ function registerNotifications({ client, onEvent, onSocket }) {
 			if (typeof contact.imgUrl === "undefined") continue;
 			if (!utils.whatsapp.inWhitelist({ chatId: contact.id })) continue;
 
-			utils.whatsapp._profilePicsCache[contact.id] = await client
-				.profilePictureUrl(contact.id, "preview")
-				.catch(() => null);
-
-			if (!state.settings.ChangeNotifications) continue;
-			const removed = utils.whatsapp._profilePicsCache[contact.id] === null;
+			const jid = utils.whatsapp.formatJid(contact.id);
+			const picture = await profilePicture(client, jid, { refresh: true });
+			if (client !== state.waClient || !state.settings.ChangeNotifications)
+				continue;
+			const removed = picture === null;
 			state.dcClient.emit("whatsappMessage", {
 				id: null,
 				name: "WA2DC",
@@ -40,7 +40,7 @@ function registerNotifications({ client, onEvent, onSocket }) {
 					(removed
 						? "User removed their profile picture!"
 						: "User changed their profile picture!"),
-				profilePic: utils.whatsapp._profilePicsCache[contact.id],
+				profilePic: picture,
 				channelJid: await utils.whatsapp.getChannelJid({ chatId: contact.id }),
 				isGroup: contact.id.endsWith("@g.us"),
 				isForwarded: false,
@@ -63,7 +63,10 @@ function registerNotifications({ client, onEvent, onSocket }) {
 			id: null,
 			name: "WA2DC",
 			content: `[BOT] User changed their status to: ${status}`,
-			profilePic: utils.whatsapp._profilePicsCache[update.attrs.from],
+			profilePic: cachedPicture(
+				client,
+				utils.whatsapp.formatJid(update.attrs.from),
+			),
 			channelJid: await utils.whatsapp.getChannelJid({
 				chatId: update.attrs.from,
 			}),

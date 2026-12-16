@@ -19,7 +19,7 @@ const normalizeWhatsAppAudioFileForDiscord =
 const attachments = {
 	async getFile(rawMsg, msgType) {
 		const [nMsgType, msg] = this.getMessage(rawMsg, msgType);
-		if (msg.fileLength == null) return;
+		if (msg?.fileLength == null) return;
 		const remoteJid = this.formatJid(
 			rawMsg?.key?.remoteJid ||
 				rawMsg?.chatId ||

@@ -82,18 +82,53 @@ function included(name, file) {
 	);
 }
 
-export function prepareEmbeddedRuntime(destination, root = process.cwd()) {
-	const packages = runtimeClosure(root);
-	const files = [];
+// pkg compresses every asset independently. Pack small neighbours together,
+// leaving large native libraries alone and storing identical bytes only once.
+export function createPayloadWriter(destination) {
 	const assets = path.join(destination, "payload");
 	fs.mkdirSync(assets);
-	// Store by digest so pkg sees opaque assets, never a second node_modules tree.
+	const files = [];
+	const locations = new Map();
+	const chunks = [];
+	let part = 0;
+	let offset = 0;
+	function flush() {
+		if (!chunks.length) return;
+		fs.writeFileSync(
+			path.join(assets, String(part)),
+			chunks.length === 1 ? chunks[0] : Buffer.concat(chunks),
+		);
+		part++;
+		chunks.length = 0;
+		offset = 0;
+	}
 	function add(file, data) {
 		const sha256 = digest(data);
-		const target = path.join(assets, sha256);
-		if (!fs.existsSync(target)) fs.writeFileSync(target, data);
-		files.push({ file, size: data.length, sha256 });
+		let location = locations.get(sha256);
+		if (!location) {
+			if (offset + data.length > 256 * 1024) flush();
+			location = { part, offset };
+			locations.set(sha256, location);
+			chunks.push(data);
+			offset += data.length;
+		}
+		files.push({ file, size: data.length, sha256, ...location });
 	}
+	return { add, flush, files };
+}
+
+export function assertRuntimeFilename(dir, name) {
+	const original = name.replace(/ (?:[2-9]|[1-9]\d+)(?=\.|$)/u, "");
+	if (original !== name && fs.existsSync(path.join(dir, original))) {
+		throw new Error(
+			"Numbered dependency copy found in runtime. Run npm ci in a clean checkout before packaging.",
+		);
+	}
+}
+
+export function prepareEmbeddedRuntime(destination, root = process.cwd()) {
+	const packages = runtimeClosure(root);
+	const { add, flush, files } = createPayloadWriter(destination);
 	function walk(key, name, relative = "") {
 		const dir = path.join(root, key, relative);
 		for (const entry of fs
@@ -102,6 +137,7 @@ export function prepareEmbeddedRuntime(destination, root = process.cwd()) {
 			if (entry.name === "node_modules" || entry.name === ".bin") continue;
 			const file = path.posix.join(relative, entry.name);
 			if (!included(name, file) && !entry.isDirectory()) continue;
+			assertRuntimeFilename(dir, entry.name);
 			if (entry.isDirectory()) walk(key, name, file);
 			else if (entry.isFile())
 				add(
@@ -125,6 +161,7 @@ export function prepareEmbeddedRuntime(destination, root = process.cwd()) {
 		),
 	};
 	add("package.json", Buffer.from(JSON.stringify({ private: true, wa2dc })));
+	flush();
 	fs.writeFileSync(
 		path.join(destination, "payload.json"),
 		JSON.stringify({ wa2dc, files }),

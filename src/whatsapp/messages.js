@@ -40,7 +40,7 @@ const createMessages = (discord) => {
 			);
 			return Boolean(nested);
 		},
-		async getQuote(rawMsg) {
+		async getQuote(rawMsg, channelJid) {
 			const msgType = this.getMessageType(rawMsg);
 			const [, msg] = this.getMessage(rawMsg, msgType);
 
@@ -120,8 +120,8 @@ const createMessages = (discord) => {
 				return this.jidToName(resolved);
 			};
 
+			const stored = await getStoredQuoteMessage();
 			const quoteNameFromStore = async () => {
-				const stored = await getStoredQuoteMessage();
 				if (stored) {
 					return this.getSenderName(stored);
 				}
@@ -129,7 +129,6 @@ const createMessages = (discord) => {
 			};
 
 			if (!qMsg) {
-				const stored = await getStoredQuoteMessage();
 				let content = "";
 				if (stored) {
 					const storedType = this.getMessageType(stored);
@@ -180,6 +179,7 @@ const createMessages = (discord) => {
 					key: {
 						remoteJid:
 							quoteSourceJid ||
+							channelJid ||
 							(await this.getChannelJid(rawMsg)) ||
 							rawMsg.key.remoteJid,
 						id: quoteId,
@@ -237,11 +237,9 @@ const createMessages = (discord) => {
 		inWhitelist(rawMsg) {
 			const whitelist = state.settings.Whitelist || [];
 			if (!whitelist.length) return true;
-			const normalized = whitelist
-				.map((jid) => this.formatJid(jid))
-				.filter(Boolean);
+			const normalized = this.whitelistMembers(whitelist);
 			const candidates = this.getChatJidCandidates(rawMsg);
-			return candidates.some((jid) => normalized.includes(jid));
+			return candidates.some((jid) => normalized.has(jid));
 		},
 		getTimestamp(rawMsg) {
 			if (rawMsg?.messageTimestamp) return rawMsg.messageTimestamp;
@@ -283,8 +281,9 @@ const createMessages = (discord) => {
 			].find((el) => Object.hasOwn(rawMsg.message || {}, el));
 		},
 		_profilePicsCache: {},
-		async getProfilePic(rawMsg) {
-			const jid = await this.getSenderJid(rawMsg, rawMsg?.key?.fromMe);
+		async getProfilePic(rawMsg, senderJid) {
+			const jid =
+				senderJid ?? (await this.getSenderJid(rawMsg, rawMsg?.key?.fromMe));
 			const customAvatar = state.settings.CustomContactAvatars?.[jid];
 			if (customAvatar) return customAvatar;
 			if (this._profilePicsCache[jid] === undefined) {

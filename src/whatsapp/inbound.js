@@ -185,18 +185,29 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					continue;
 				}
 
+				const senderJid = await utils.whatsapp.getSenderJid(
+					rawMessage,
+					rawMessage.key?.fromMe,
+					channelJid,
+				);
 				const pollCreation = getPollCreation(rawMessage.message);
 				if (pollCreation) {
 					const pollText = formatPollForDiscord(rawMessage);
-					const name = await utils.whatsapp.getSenderName(rawMessage);
+					const name = await utils.whatsapp.getSenderName(
+						rawMessage,
+						senderJid,
+					);
 					const pollOptions = getPollOptions(pollCreation);
 					state.dcClient.emit("whatsappMessage", {
 						id: utils.whatsapp.getId(rawMessage),
 						name,
 						content: pollText || pollCreation.name || "Poll",
-						quote: await utils.whatsapp.getQuote(rawMessage),
+						quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 						file: null,
-						profilePic: await utils.whatsapp.getProfilePic(rawMessage),
+						profilePic: await utils.whatsapp.getProfilePic(
+							rawMessage,
+							senderJid,
+						),
 						channelJid,
 						isGroup: utils.whatsapp.isGroup(rawMessage),
 						isForwarded: utils.whatsapp.isForwarded(
@@ -226,12 +237,12 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					});
 				state.dcClient.emit("whatsappMessage", {
 					id: utils.whatsapp.getId(rawMessage),
-					name: await utils.whatsapp.getSenderName(rawMessage),
+					name: await utils.whatsapp.getSenderName(rawMessage, senderJid),
 					content,
-					quote: await utils.whatsapp.getQuote(rawMessage),
+					quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 					file: await utils.whatsapp.getFile(rawMessage, messageType),
-					profilePic: await utils.whatsapp.getProfilePic(rawMessage),
-					channelJid: await utils.whatsapp.getChannelJid(rawMessage),
+					profilePic: await utils.whatsapp.getProfilePic(rawMessage, senderJid),
+					channelJid,
 					isGroup: utils.whatsapp.isGroup(rawMessage),
 					isForwarded: utils.whatsapp.isForwarded(
 						message,

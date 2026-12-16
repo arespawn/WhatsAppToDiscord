@@ -33,7 +33,7 @@ import { allowsWhatsAppToDiscord, normalizeSendJid } from "./routing.js";
 const isPinInChatMessage = (message = {}) => !!message?.pinInChatMessage;
 
 function registerIncomingMessages({ client, onEvent, echoes }) {
-	onEvent("messages.upsert", async (update) => {
+	const handleUpsert = async (update) => {
 		if (["notify", "append"].includes(update.type)) {
 			for await (const rawMessage of update.messages) {
 				const messageId = normalizeBridgeMessageId(
@@ -114,7 +114,9 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 				)
 					continue;
 
-				storeMessage(rawMessage);
+				// A mapped edit is a patch. Keep the original payload for retries and message secrets.
+				if (messageType !== "editedMessage" || !state.lastMessages[messageId])
+					storeMessage(rawMessage);
 
 				if (
 					utils.whatsapp.isStatusBroadcast(rawMessage) &&
@@ -185,18 +187,30 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					continue;
 				}
 
+				const senderJid = await utils.whatsapp.getSenderJid(
+					rawMessage,
+					rawMessage.key?.fromMe,
+					channelJid,
+				);
 				const pollCreation = getPollCreation(rawMessage.message);
 				if (pollCreation) {
 					const pollText = formatPollForDiscord(rawMessage);
-					const name = await utils.whatsapp.getSenderName(rawMessage);
+					const name = await utils.whatsapp.getSenderName(
+						rawMessage,
+						senderJid,
+					);
 					const pollOptions = getPollOptions(pollCreation);
 					state.dcClient.emit("whatsappMessage", {
 						id: utils.whatsapp.getId(rawMessage),
 						name,
 						content: pollText || pollCreation.name || "Poll",
-						quote: await utils.whatsapp.getQuote(rawMessage),
+						quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 						file: null,
-						profilePic: await utils.whatsapp.getProfilePic(rawMessage),
+						profilePic: await utils.whatsapp.getProfilePic(
+							rawMessage,
+							senderJid,
+							client,
+						),
 						channelJid,
 						isGroup: utils.whatsapp.isGroup(rawMessage),
 						isForwarded: utils.whatsapp.isForwarded(
@@ -220,18 +234,24 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					rawMessage,
 					messageType,
 				);
+				if (messageType === "editedMessage" && (!nMsgType || message == null))
+					continue;
 				const { content, discordMentions, discordMentionEveryone } =
 					await utils.whatsapp.getContent(message, nMsgType, messageType, {
 						mentionTarget: "discord",
 					});
 				state.dcClient.emit("whatsappMessage", {
 					id: utils.whatsapp.getId(rawMessage),
-					name: await utils.whatsapp.getSenderName(rawMessage),
+					name: await utils.whatsapp.getSenderName(rawMessage, senderJid),
 					content,
-					quote: await utils.whatsapp.getQuote(rawMessage),
+					quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 					file: await utils.whatsapp.getFile(rawMessage, messageType),
-					profilePic: await utils.whatsapp.getProfilePic(rawMessage),
-					channelJid: await utils.whatsapp.getChannelJid(rawMessage),
+					profilePic: await utils.whatsapp.getProfilePic(
+						rawMessage,
+						senderJid,
+						client,
+					),
+					channelJid,
 					isGroup: utils.whatsapp.isGroup(rawMessage),
 					isForwarded: utils.whatsapp.isForwarded(
 						message,
@@ -245,7 +265,8 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 				if (ts > state.startTime) state.startTime = ts;
 			}
 		}
-	});
+	};
+	onEvent("messages.upsert", handleUpsert);
 
 	onEvent("messages.reaction", async (reactions) => {
 		for await (const rawReaction of reactions) {
@@ -341,6 +362,16 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 
 	onEvent("messages.update", async (updates) => {
 		for (const { update, key } of updates) {
+			// Outside a buffered batch Baileys sends the same edit separately.
+			if (
+				update?.message?.editedMessage &&
+				key?.id &&
+				key.remoteJid &&
+				typeof state.lastMessages[key.id] === "string" &&
+				allowsWhatsAppToDiscord()
+			) {
+				await handleUpsert({ type: "notify", messages: [{ ...update, key }] });
+			}
 			const normalizedRemoteJid = normalizeSendJid(key?.remoteJid);
 			if (
 				key?.fromMe &&

@@ -14,6 +14,7 @@ import {
 	buildStoredChatLink,
 	normalizeDiscordId,
 } from "./channels.js";
+import { discardWebhook } from "./webhookClients.js";
 
 const DISCORD_MAX_FILES_PER_MESSAGE = 10;
 const RETRYABLE_WEBHOOK_MESSAGE_HINTS = [
@@ -161,7 +162,7 @@ const createWebhooks = (whatsapp) => {
 				err?.rawError?.code === 10003 ||
 				/Unknown Channel/i.test(err?.message || "");
 			const refreshWebhookForChat = async () => {
-				delete state.goccRuns[normalizedJid];
+				discardWebhook(normalizedJid);
 				const chatInfo = state.chats[normalizedJid];
 				if (!chatInfo?.channelId) {
 					return null;
@@ -568,7 +569,7 @@ const createWebhooks = (whatsapp) => {
 				}
 				if (err.code === 10015 && err.message.includes("Unknown Webhook")) {
 					if (normalizedJid) {
-						delete state.goccRuns[normalizedJid];
+						discardWebhook(normalizedJid);
 					}
 					const channel = await this.getChannel(chatInfo?.channelId);
 					webhook = await this.getOrCreateOwnedWebhook(channel);
@@ -598,7 +599,7 @@ const createWebhooks = (whatsapp) => {
 				}
 				if (err.code === 10015 && err.message.includes("Unknown Webhook")) {
 					if (normalizedJid) {
-						delete state.goccRuns[normalizedJid];
+						discardWebhook(normalizedJid);
 					}
 					const channel = await this.getChannel(chatInfo?.channelId);
 					webhook = await this.getOrCreateOwnedWebhook(channel);

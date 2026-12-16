@@ -60,7 +60,7 @@ Do not edit SQLite rows while WA2DC is running. Use slash commands to change sup
 
 ## Media tooling
 
-`ffmpeg` is optional and is not installed by WA2DC. It enables Discord voice-message normalization, WhatsApp GIF-to-GIF conversion, and opt-in WhatsApp audio-to-MP3 conversion. Each flow falls back to a compatible original payload when possible.
+`ffmpeg` is optional and is not installed by WA2DC. Mono Ogg Opus voice notes from Discord pass through directly. FFmpeg enables conversion of other voice formats, WhatsApp GIF-to-GIF conversion, and opt-in WhatsApp audio-to-MP3 conversion. Each flow falls back to a compatible original payload when possible.
 
 The executable includes native media and voice libraries. At startup WA2DC verifies the installed files and recreates missing or damaged copies from the executable. It can do this offline. Keep the cache on a local volume where the service account can write and load native libraries.
 
@@ -71,6 +71,8 @@ The executable includes native media and voice libraries. At startup WA2DC verif
 | Windows | `%LOCALAPPDATA%\WA2DC\Cache` |
 
 To relocate the cache, set `WA2DC_CACHE_DIR` to an absolute parent directory. WA2DC creates its own `wa2dc` subdirectory. Keep `storage/` separate. The cache holds code and native libraries and can be rebuilt without pairing again.
+
+QuickTime video remuxing uses the built-in avconvert tool on macOS and FFmpeg on other platforms. Without a converter, MOV clips are sent as documents.
 
 The official Docker image contains the native image/sticker libraries but does not currently include optional `ffmpeg`. Build a custom image if those conversions are required in Docker.
 

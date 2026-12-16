@@ -43,6 +43,12 @@ export async function checkPackagedMedia() {
 			},
 		})),
 	};
+	// Lottie paints bottom layers first. A collapsed layer must not prevent
+	// the two visible frames above it from drawing.
+	const collapsed = structuredClone(animation.layers[0]);
+	collapsed.ind = 3;
+	collapsed.ks.s.k = [0, 0, 100];
+	animation.layers.push(collapsed);
 	const convert = createStickerSendContentNormalizer({ getImageSharp });
 	const result = await convert({
 		attachment: {

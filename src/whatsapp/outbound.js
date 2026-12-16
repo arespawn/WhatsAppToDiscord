@@ -1,6 +1,7 @@
 import { getImageSharp } from "../imageLibs.js";
 import { createAudioSendContentNormalizer } from "../internal/audioSendNormalization.js";
 import { createStickerSendContentNormalizer } from "../internal/stickerSendNormalization.js";
+import { normalizeQuickTimeVideo } from "../internal/videoSendNormalization.js";
 import {
 	getNewsletterServerIdFromMessage,
 	isNewsletterJid,
@@ -455,6 +456,14 @@ function registerOutgoingMessages({ client, onEvent }) {
 					doc = utils.whatsapp.createDocumentContent(preparedFile);
 				}
 				if (!doc) continue;
+				if (!newsletterChat && doc.video) {
+					doc = await normalizeQuickTimeVideo({
+						logger: state.logger,
+						attachment: preparedFile,
+						content: doc,
+						fetchBuffer: (...args) => utils.requests.fetchPublicBuffer(...args),
+					});
+				}
 				if (!doc.sticker) {
 					doc = await normalizeAudioSendContentForWhatsApp({
 						attachment: preparedFile,

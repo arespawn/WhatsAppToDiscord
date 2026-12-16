@@ -2,6 +2,7 @@ import { MessageType } from "discord.js";
 import {
 	NEWSLETTER_SERVER_ID_WAIT_POLL_MS,
 	NEWSLETTER_SERVER_ID_WAIT_TIMEOUT_MS,
+	oneWayAllowsDiscordToWhatsApp,
 } from "../contracts.js";
 import messageStore from "../messageStore.js";
 import {
@@ -35,6 +36,17 @@ function registerForwarding(
 	},
 ) {
 	client.on("raw", (packet = {}) => {
+		// discord.js only emits messageDelete for cached messages. Its raw
+		// event comes first, so leave a cache hit to the ordinary handler.
+		if (packet.t === "MESSAGE_DELETE") {
+			const { id, channel_id: channelId } = packet.d || {};
+			if (!id || !channelId || !state.lastMessages?.[id]) return;
+			const channel = client.channels?.cache.get(channelId);
+			if (!channel || channel.messages?.cache.has(id)) return;
+			return forwardDelete({ id, channelId }, true).catch(() => {
+				state.logger?.warn?.("Unable to verify an uncached Discord deletion.");
+			});
+		}
 		if (packet.t !== "MESSAGE_CREATE") {
 			return;
 		}
@@ -255,7 +267,7 @@ function registerForwarding(
 		state.waClient.ev.emit("discordEdit", { jid, message });
 	});
 
-	client.on("messageDelete", async (message) => {
+	const forwardDelete = async (message, uncached = false) => {
 		deliveredMessages.delete(message?.id);
 		delete state.reactions[message?.id];
 		clearPinExpiryNotice(message?.id);
@@ -271,6 +283,15 @@ function registerForwarding(
 		if (jid == null) {
 			return;
 		}
+
+		if (
+			uncached &&
+			(!oneWayAllowsDiscordToWhatsApp(state.settings.oneWay) ||
+				isNewsletterJid(jid) ||
+				jid.endsWith("@broadcast") ||
+				!utils.whatsapp.inWhitelist({ key: { remoteJid: jid } }))
+		)
+			return;
 
 		const waIds = [];
 		for (const [waId, dcId] of Object.entries(state.lastMessages)) {
@@ -302,7 +323,16 @@ function registerForwarding(
 			clearPinExpiryNotice(message.id);
 			return;
 		}
-		const waIdsToDelete = normalizedWaIds;
+		// A gateway delete has no author. Require both the saved mapping and
+		// an outgoing key in this chat for each item, including album children.
+		const waIdsToDelete = uncached
+			? normalizedWaIds.filter((id) => {
+					const key = messageStore.get({ id, remoteJid: jid })?.key;
+					return key?.fromMe === true && key.id === id && key.remoteJid === jid;
+				})
+			: normalizedWaIds;
+		if (uncached && !waIdsToDelete.includes(state.lastMessages[message.id]))
+			return;
 		if (message.webhookId != null && waIdsToDelete.length === 0) {
 			return;
 		}
@@ -332,13 +362,14 @@ function registerForwarding(
 				discordMessageId: message.id,
 			});
 		}
-		for (const waId of [...new Set([...normalizedWaIds, ...waIdsToDelete])]) {
+		for (const waId of waIdsToDelete) {
 			delete state.lastMessages[waId];
 			quotedWhatsAppMessageLocationCache.delete(waId);
 		}
 		delete state.lastMessages[message.id];
 		clearPinExpiryNotice(message.id);
-	});
+	};
+	client.on("messageDelete", forwardDelete);
 
 	const forwardReaction = async (reaction, user, removed) => {
 		const jid = utils.discord.channelIdToJid(reaction.message.channel.id);

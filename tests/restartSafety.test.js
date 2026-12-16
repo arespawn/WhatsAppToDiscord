@@ -29,7 +29,6 @@ const restoreObject = (target, snapshot) => {
 };
 
 const stubWhatsappUtils = () => ({
-	_profilePicsCache: {},
 	sendQR() {},
 	updateContacts() {},
 	formatJid: (jid) => jid,

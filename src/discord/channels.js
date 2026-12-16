@@ -6,13 +6,10 @@ import {
 	getChatTargetChannelId,
 	isThreadChatLink,
 } from "../chatLinks.js";
-import {
-	createDiscordRestOptions,
-	createDiscordWebhookClient,
-} from "../clientFactories.js";
 import { warnMissingPermissions } from "../discordPermissions.js";
 import { escapeRegex } from "../internal/strings.js";
 import state from "../state.js";
+import { discardWebhook, storedWebhookClient } from "./webhookClients.js";
 
 function ensureWebhookReplySupport(webhook) {
 	if (!webhook) return webhook;
@@ -462,7 +459,7 @@ const createChannels = (whatsapp) => {
 				...existingChat,
 				...created.chatLink,
 			};
-			delete state.goccRuns[normalizedJid];
+			discardWebhook(normalizedJid);
 			return attachWebhookChatMetadata(
 				created.webhook,
 				state.chats[normalizedJid],
@@ -481,13 +478,7 @@ const createChannels = (whatsapp) => {
 					let webhook;
 					if (existingChat.id && existingChat.token) {
 						webhook = ensureWebhookReplySupport(
-							createDiscordWebhookClient(
-								{
-									id: existingChat.id,
-									token: existingChat.token,
-								},
-								{ rest: createDiscordRestOptions() },
-							),
+							storedWebhookClient(existingChat),
 						);
 					} else if (existingChat.channelId) {
 						const channel = await this.getChannel(existingChat.channelId);
@@ -539,7 +530,8 @@ const createChannels = (whatsapp) => {
 			try {
 				return await inFlight;
 			} catch (err) {
-				delete state.goccRuns[normalizedJid];
+				if (state.goccRuns[normalizedJid] === inFlight)
+					delete state.goccRuns[normalizedJid];
 				throw err;
 			}
 		},
@@ -614,6 +606,7 @@ const createChannels = (whatsapp) => {
 				]);
 				if (deleted.some(Boolean) && state.chats[jid] === chatLink) {
 					delete state.chats[jid];
+					discardWebhook(jid);
 				}
 			}
 

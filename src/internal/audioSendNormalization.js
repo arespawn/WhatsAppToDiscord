@@ -1,5 +1,6 @@
 import { loadAttachmentBuffer } from "./attachmentBuffer.js";
 import { transcodeBufferWithFfmpeg } from "./ffmpeg.js";
+import { monoOpusSamples } from "./oggOpus.js";
 
 const DISCORD_AUDIO_FETCH_MAX_BYTES = 25 * 1024 * 1024;
 const DISCORD_AUDIO_TRANSCODE_TIMEOUT_MS = 20 * 1000;
@@ -54,6 +55,26 @@ const transcodeAudioBufferToOggOpus = (inputBuffer) =>
 		],
 		DISCORD_AUDIO_TRANSCODE_TIMEOUT_MS,
 	);
+
+// Discord supplies sampled amplitudes. Reuse them at Baileys’ 64-sample scale
+// so sending a voice note does not require decoding the entire recording.
+function voiceWaveform(encoded) {
+	if (
+		typeof encoded !== "string" ||
+		encoded.length > 344 ||
+		!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+	)
+		return;
+	const samples = Buffer.from(encoded, "base64");
+	if (!samples.length || samples.length > 256) return;
+	const peak = Math.max(1, ...samples);
+	const waveform = new Uint8Array(64);
+	for (let i = 0; i < waveform.length; i++) {
+		const index = Math.floor((i * samples.length) / waveform.length);
+		waveform[i] = Math.round((samples[index] * 100) / peak);
+	}
+	return waveform;
+}
 
 export const createAudioSendContentNormalizer = ({
 	getLogger = null,
@@ -115,6 +136,18 @@ export const createAudioSendContentNormalizer = ({
 
 		normalizedContent.audio = sourceBuffer;
 		if (!isVoiceLike) {
+			return normalizedContent;
+		}
+
+		const samples = monoOpusSamples(sourceBuffer);
+		if (samples !== null) {
+			normalizedContent.mimetype = "audio/ogg; codecs=opus";
+			normalizedContent.seconds ??= Math.max(
+				1,
+				Math.round(Number(samples) / 48000),
+			);
+			const waveform = voiceWaveform(attachment?.waveform);
+			if (waveform) normalizedContent.waveform = waveform;
 			return normalizedContent;
 		}
 

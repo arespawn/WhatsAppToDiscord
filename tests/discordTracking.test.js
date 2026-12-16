@@ -6,6 +6,7 @@ import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
 } from "../src/clientFactories.js";
+import messageStore from "../src/messageStore.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
@@ -62,4 +63,82 @@ test("read tracking suppresses delayed duplicate receipts and releases deleted-m
 	assert.equal(forwards, 0);
 	await onRead({ id: "wa", jid: "test@g.us" });
 	assert.equal(receipts, 2);
+});
+
+test("a cold Discord cache forwards a verified album deletion exactly once", async (t) => {
+	const snapshot = { ...state };
+	const client = new EventEmitter();
+	client.user = { id: "bot" };
+	const cache = new Map();
+	client.channels = { cache: new Map([["thread", { messages: { cache } }]]) };
+	setClientFactoryOverrides({ createDiscordClient: () => client });
+	t.after(() => {
+		Object.assign(state, snapshot);
+		resetClientFactoryOverrides();
+	});
+	const jid = "test@g.us";
+	state.settings = {
+		...state.settings,
+		DeleteMessages: true,
+		oneWay: "bidirectional",
+		Whitelist: [],
+	};
+	state.chats = { [jid]: { channelId: "host", threadId: "thread" } };
+	state.dcClient = client;
+	state.waClient = { ev: new EventEmitter() };
+	const events = [];
+	state.waClient.ev.on("discordDelete", ({ id }) => events.push(id));
+	const ids = [
+		"parent",
+		"first",
+		"last",
+		"inbound",
+		"wrongChat",
+		"wrongId",
+		"expired",
+	];
+	state.lastMessages = {
+		dc: "last",
+		...Object.fromEntries(ids.map((id) => [id, "dc"])),
+	};
+	t.mock.method(messageStore, "get", ({ id, remoteJid }) => {
+		assert.equal(remoteJid, jid);
+		if (id === "expired") return null;
+		return {
+			key: {
+				fromMe: id !== "inbound",
+				id: id === "wrongId" ? "other" : id,
+				remoteJid: id === "wrongChat" ? "other@g.us" : jid,
+			},
+		};
+	});
+	await import("../src/discordHandler.js?test=cold-delete");
+	const remove = (id = "dc") =>
+		client.listeners("raw")[0]({
+			t: "MESSAGE_DELETE",
+			d: { id, channel_id: "thread" },
+		});
+	cache.set("dc", {});
+	await remove();
+	cache.clear();
+	await remove("unknown");
+	state.settings.DeleteMessages = false;
+	await remove();
+	state.settings.DeleteMessages = true;
+	state.settings.oneWay = "to-discord";
+	await remove();
+	state.settings.oneWay = "bidirectional";
+	state.settings.Whitelist = ["other@g.us"];
+	await remove();
+	state.settings.Whitelist = [];
+	state.lastMessages.dc = "inbound";
+	await remove();
+	assert.deepEqual(events, []);
+	state.lastMessages.dc = "last";
+	await remove();
+	await remove();
+	assert.deepEqual(events, ["parent", "first", "last"]);
+	assert.equal(state.lastMessages.dc, undefined);
+	assert.equal(state.lastMessages.first, undefined);
+	assert.equal(state.lastMessages.inbound, "dc");
 });

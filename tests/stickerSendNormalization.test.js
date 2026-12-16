@@ -3,7 +3,12 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { getImageSharp } from "../src/imageLibs.js";
+import { checkPackagedMedia } from "../src/internal/packagedMediaCheck.js";
 import { createStickerSendContentNormalizer } from "../src/internal/stickerSendNormalization.js";
+
+test("a zero-scale Lottie layer leaves the visible animation intact", async () => {
+	await checkPackagedMedia();
+});
 
 test("Lottie Discord stickers can be converted to animated WhatsApp stickers", async (t) => {
 	const sharp = await getImageSharp();
@@ -168,4 +173,119 @@ test("Lottie renderer setup failure closes its window and keeps the existing fal
 	assert.equal(result, null);
 	assert.equal(closes.length, 1);
 	assert.equal(closes[0].mock.callCount(), 1);
+});
+
+const movingSticker = (frames, fps) => {
+	const data = {
+		v: "5.7.4",
+		w: 512,
+		h: 512,
+		fr: fps,
+		ip: 0,
+		op: frames,
+		assets: [],
+		layers: [
+			{
+				ty: 1,
+				ind: 1,
+				sw: 20,
+				sh: 20,
+				sc: "#ff0000",
+				sr: 1,
+				ip: 0,
+				op: frames,
+				st: 0,
+				ks: {
+					o: { a: 0, k: 100 },
+					r: { a: 0, k: 0 },
+					a: { a: 0, k: [0, 0, 0] },
+					s: { a: 0, k: [100, 100, 100] },
+					p: {
+						a: 1,
+						k: [
+							{
+								t: 0,
+								s: [0, 240, 0],
+								e: [490, 240, 0],
+								i: { x: [0.667, 0.667, 0.667], y: [0.667, 0.667, 0.667] },
+								o: { x: [0.333, 0.333, 0.333], y: [0.333, 0.333, 0.333] },
+							},
+							{ t: frames, s: [490, 240, 0] },
+						],
+					},
+				},
+			},
+		],
+	};
+	return {
+		attachment: {
+			isSticker: true,
+			discordStickerFormat: 3,
+			contentType: "application/json",
+			url: `data:application/json;base64,${Buffer.from(JSON.stringify(data)).toString("base64")}`,
+		},
+	};
+};
+
+test("a 60 fps sticker keeps all 150 frames and exact timing while concurrent repeats share a render", async (t) => {
+	const sharp = await getImageSharp();
+	const load = t.mock.fn(async () => sharp);
+	const normalize = createStickerSendContentNormalizer({ getImageSharp: load });
+	const input = movingSticker(150, 60);
+	const [a, b] = await Promise.all([normalize(input), normalize(input)]);
+	assert.equal(load.mock.callCount(), 1);
+	assert.ok(a?.isAnimated);
+	assert.deepEqual(a.sticker, b.sticker);
+	a.caption = "only the first send";
+	assert.equal(b.caption, undefined);
+	assert.equal((await normalize(input)).caption, undefined);
+	assert.ok(a.sticker.length <= 500 * 1024);
+	const meta = await sharp(a.sticker, { animated: true }).metadata();
+	assert.equal(meta.pages, 150);
+	assert.equal(meta.width, 512);
+	assert.equal(meta.pageHeight, 512);
+	assert.equal(meta.loop, 0);
+	assert.ok(meta.delay.every((ms) => ms === 16 || ms === 17));
+	assert.equal(
+		meta.delay.reduce((a, b) => a + b, 0),
+		2500,
+	);
+	for (const [page, x] of [
+		[0, 40],
+		[149, 464],
+	]) {
+		const pixels = await sharp(a.sticker, { page, pages: 1 })
+			.ensureAlpha()
+			.raw()
+			.toBuffer();
+		assert.ok(pixels[(246 * 512 + x) * 4 + 3] > 128);
+	}
+});
+
+test("oversized animation retries keep both endpoints and duration, and a failure never poisons the queue", async () => {
+	const attempts = [];
+	const normalize = createStickerSendContentNormalizer({
+		getImageSharp: async () => (frames) => ({
+			webp({ delay }) {
+				attempts.push({ frames, delay });
+				if (attempts.length === 1) throw new Error("test encode failure");
+				return {
+					toBuffer: async () =>
+						Buffer.alloc(attempts.length === 2 ? 700000 : 42),
+				};
+			},
+		}),
+	});
+	const input = movingSticker(10, 10);
+	assert.equal(await normalize(input), null);
+	assert.equal((await normalize(input)).sticker.length, 42);
+	assert.equal(attempts.length, 3);
+	const [, first, retry] = attempts;
+	assert.ok(retry.frames.length < first.frames.length);
+	assert.deepEqual(retry.frames[0], first.frames[0]);
+	assert.deepEqual(retry.frames.at(-1), first.frames.at(-1));
+	assert.equal(
+		retry.delay.reduce((a, b) => a + b, 0),
+		1000,
+	);
 });

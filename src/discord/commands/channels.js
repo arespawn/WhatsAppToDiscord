@@ -9,6 +9,7 @@ import {
 	normalizeManagedThreadHostNameOption,
 	resolveManualLinkTarget,
 } from "../targets.js";
+import { discardWebhook, releaseWebhookRun } from "../webhookClients.js";
 
 const channelsCommands = {
 	defaultchat: {
@@ -263,6 +264,10 @@ const channelsCommands = {
 				);
 			} catch (err) {
 				state.logger?.error(err);
+				if (forcedTakeover) {
+					if (displacedChat) state.chats[existingJid] = displacedChat;
+					if (displacedRun) state.goccRuns[existingJid] = displacedRun;
+				}
 				await ctx.reply(
 					"Failed to access or create a webhook for that channel. Check the bot's permissions.",
 				);
@@ -286,11 +291,8 @@ const channelsCommands = {
 				} else {
 					delete state.chats[normalizedJid];
 				}
-				if (previousRun) {
-					state.goccRuns[normalizedJid] = previousRun;
-				} else {
-					delete state.goccRuns[normalizedJid];
-				}
+				discardWebhook(normalizedJid);
+				if (previousRun) state.goccRuns[normalizedJid] = previousRun;
 				if (forcedTakeover) {
 					if (displacedChat) {
 						state.chats[existingJid] = displacedChat;
@@ -305,6 +307,8 @@ const channelsCommands = {
 				return;
 			}
 
+			releaseWebhookRun(previousRun);
+			releaseWebhookRun(displacedRun);
 			if (
 				previousHostChannelId &&
 				previousHostChannelId !== webhook.channelId &&
@@ -468,11 +472,8 @@ const channelsCommands = {
 				} else {
 					delete state.chats[normalizedJid];
 				}
-				if (previousRun) {
-					state.goccRuns[normalizedJid] = previousRun;
-				} else {
-					delete state.goccRuns[normalizedJid];
-				}
+				discardWebhook(normalizedJid);
+				if (previousRun) state.goccRuns[normalizedJid] = previousRun;
 				if (forcedTakeover) {
 					if (displacedChat) {
 						state.chats[existingTargetJid] = displacedChat;
@@ -487,6 +488,8 @@ const channelsCommands = {
 				return;
 			}
 
+			releaseWebhookRun(previousRun);
+			releaseWebhookRun(displacedRun);
 			if (
 				previousHostChannelId &&
 				previousHostChannelId !== webhook.channelId &&

@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { runtimeRequire } from "../runtimeModules.js";
 import { loadAttachmentBuffer } from "./attachmentBuffer.js";
 
 const DISCORD_STICKER_FETCH_MAX_BYTES = 8 * 1024 * 1024;
 const DISCORD_STICKER_TARGET_SIZE = 512;
-const DISCORD_STICKER_TARGET_FPS = 15;
-const DISCORD_STICKER_MAX_FRAMES = 120;
+const DISCORD_STICKER_TARGET_FPS = 60;
+const DISCORD_STICKER_MAX_FRAMES = 180;
+const ANIMATED_STICKER_MAX_BYTES = 500 * 1024;
+const MAX_RECENT_ANIMATIONS = 6;
 const DISCORD_STICKER_WEBP_QUALITY = 72;
 const DISCORD_STICKER_WEBP_EFFORT = 4;
 const DISCORD_STICKER_LOTTIE_FORMAT = 3;
@@ -91,7 +94,24 @@ return window.lottie;`,
 	return lottieBootstrapPromise;
 };
 
-const buildLottieAnimationRenderer = async (animationData) => {
+function stickerContext(canvas) {
+	const context = canvas.getContext("2d");
+	const setTransform = context.setTransform.bind(context);
+	// A zero-scale layer is invisible. Passing its singular matrix to Cairo
+	// breaks the context for every subsequent layer and frame. Keep the
+	// transform invertible with a scale far below one pixel instead.
+	context.setTransform = (...args) => {
+		// Flat edges compress efficiently for vector animation.
+		context.antialias = "none";
+		const [a, b, c, d, x, y] = args;
+		if (args.length === 6 && a * d === b * c)
+			return setTransform(1e-8, 0, 0, 1e-8, x, y);
+		return setTransform(...args);
+	};
+	return context;
+}
+
+const buildLottieAnimationRenderer = async (animationData, size) => {
 	const deps = await loadStickerDependencies();
 	if (!deps) {
 		return null;
@@ -100,14 +120,6 @@ const buildLottieAnimationRenderer = async (animationData) => {
 	const bootstrapLottie = await loadLottieBootstrap(lottiePlayerPath);
 
 	const { Canvas, createCanvas, loadImage } = canvasMod;
-	const width = Math.max(
-		1,
-		Number(animationData?.w) || DISCORD_STICKER_TARGET_SIZE,
-	);
-	const height = Math.max(
-		1,
-		Number(animationData?.h) || DISCORD_STICKER_TARGET_SIZE,
-	);
 	const { window } = new JSDOM("<!doctype html><body></body>", {
 		pretendToBeVisual: true,
 	});
@@ -121,12 +133,13 @@ const buildLottieAnimationRenderer = async (animationData) => {
 		if (typeof window?.lottie?.loadAnimation !== "function") {
 			throw new Error("lottie_player_unavailable");
 		}
-		const canvas = createCanvas(width, height);
+		const canvas = createCanvas(size, size);
 		const animation = window.lottie.loadAnimation({
 			animationData,
 			renderer: "canvas",
+			autoplay: false,
 			rendererSettings: {
-				context: canvas.getContext("2d"),
+				context: stickerContext(canvas),
 				clearCanvas: true,
 			},
 		});
@@ -142,49 +155,67 @@ const buildLottieAnimationRenderer = async (animationData) => {
 	}
 };
 
+// Sample the whole timeline, including the final pose. Rounding frame boundaries
+// instead of individual delays keeps e.g. 150 frames at 60 fps exactly 2500 ms.
+function stickerTimeline(data) {
+	const frames = Math.max(
+		1,
+		Math.round(Number(data.op) - Number(data.ip ?? 0)) || 1,
+	);
+	const fps = Math.max(1, Number(data.fr) || 1);
+	const duration = Math.min(
+		10000,
+		Math.max(8, Math.round((frames * 1000) / fps)),
+	);
+	const count = Math.min(
+		frames,
+		DISCORD_STICKER_MAX_FRAMES,
+		Math.max(1, Math.round((duration * DISCORD_STICKER_TARGET_FPS) / 1000)),
+	);
+	return { frames, count, duration };
+}
+
 const renderLottieStickerFrameBuffers = async (animationData) => {
-	const renderer = await buildLottieAnimationRenderer(animationData);
-	if (!renderer) {
-		return null;
-	}
+	const { frames, count, duration } = stickerTimeline(animationData);
+	// Leave room for a transparent border on dense clips to keep more frames
+	// under the WebP limit. Render the vectors directly at their final size.
+	const inset = count > 90 ? 32 : 0;
+	const renderer = await buildLottieAnimationRenderer(
+		animationData,
+		DISCORD_STICKER_TARGET_SIZE - 2 * inset,
+	);
+	if (!renderer) return null;
 	const { animation, canvas, window } = renderer;
 	try {
-		const totalFrames = Math.max(
-			1,
-			Math.round(
-				Number(animation?.totalFrames) || Number(animationData?.op) || 1,
-			),
-		);
-		const sourceFrameRate = Math.max(
-			1,
-			Math.round(
-				Number(animation?.frameRate) || Number(animationData?.fr) || 1,
-			),
-		);
-		const targetFrameRate = Math.max(
-			1,
-			Math.min(DISCORD_STICKER_TARGET_FPS, sourceFrameRate),
-		);
-		const estimatedFrameCount = Math.max(
-			1,
-			Math.round((totalFrames / sourceFrameRate) * targetFrameRate),
-		);
-		const frameCount = Math.max(
-			1,
-			Math.min(totalFrames, estimatedFrameCount, DISCORD_STICKER_MAX_FRAMES),
-		);
 		const frameBuffers = [];
-		for (let index = 0; index < frameCount; index += 1) {
-			const progress = frameCount === 1 ? 0 : index / (frameCount - 1);
-			const sourceFrame = Math.round(progress * Math.max(0, totalFrames - 1));
-			animation.goToAndStop(sourceFrame, true);
+		const delays = [];
+		let previous = 0;
+		for (let i = 0; i < count; i++) {
+			const source =
+				count === 1 ? 0 : Math.round((i * (frames - 1)) / (count - 1));
+			animation.goToAndStop(source, true);
 			await new Promise((resolve) => setImmediate(resolve));
-			frameBuffers.push(canvas.toBuffer("image/png"));
+			const png = canvas.toBuffer("image/png", {
+				compressionLevel: 1,
+				filters: canvas.PNG_FILTER_NONE,
+			});
+			const end = Math.round(((i + 1) * duration) / count);
+			if (frameBuffers.at(-1)?.equals(png)) {
+				delays[delays.length - 1] += end - previous;
+			} else {
+				frameBuffers.push(png);
+				delays.push(end - previous);
+			}
+			previous = end;
 		}
-		return {
-			frameBuffers,
-			frameRate: targetFrameRate,
-		};
+		if (frameBuffers.length === 1) {
+			const pixels = canvas
+				.getContext("2d")
+				.getImageData(0, 0, canvas.width, canvas.height).data;
+			if (!pixels.some((v, i) => i % 4 === 3 && v > 0))
+				throw new Error("empty_sticker_render");
+		}
+		return { frameBuffers, delays, inset };
 	} finally {
 		try {
 			animation.destroy?.();
@@ -196,38 +227,52 @@ const renderLottieStickerFrameBuffers = async (animationData) => {
 };
 
 const encodePngSequenceToAnimatedSticker = async ({
-	frameBuffers = [],
-	frameRate = DISCORD_STICKER_TARGET_FPS,
+	frameBuffers,
+	delays,
+	inset,
 	getImageSharp,
-} = {}) => {
-	if (!frameBuffers.length) {
-		return null;
-	}
-	if (typeof getImageSharp !== "function") {
-		return null;
-	}
+}) => {
 	const sharp = await getImageSharp();
-	if (!sharp) {
-		return null;
+	if (!sharp) return null;
+	// Retry oversized animations with fewer samples across the whole loop.
+	// Accumulate skipped delays so the loop still takes the same time.
+	let count = frameBuffers.length;
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const selected = [];
+		const delay = [];
+		for (let i = 0; i < frameBuffers.length; i++) {
+			const slot = Math.round(
+				(i * (count - 1)) / Math.max(1, frameBuffers.length - 1),
+			);
+			if (!selected[slot] || i === frameBuffers.length - 1)
+				selected[slot] = frameBuffers[i];
+			delay[slot] = (delay[slot] ?? 0) + delays[i];
+		}
+		const image = sharp(selected, { animated: true, join: { animated: true } });
+		if (inset)
+			image.extend({
+				top: inset,
+				bottom: inset,
+				left: inset,
+				right: inset,
+				background: { r: 0, g: 0, b: 0, alpha: 0 },
+			});
+		const sticker = await image
+			.webp({
+				lossless: true,
+				effort: 2,
+				loop: 0,
+				delay,
+			})
+			.toBuffer();
+		if (sticker.length <= ANIMATED_STICKER_MAX_BYTES) return sticker;
+		if (count <= 2) break;
+		count = Math.max(
+			2,
+			Math.floor(((count * ANIMATED_STICKER_MAX_BYTES) / sticker.length) * 0.9),
+		);
 	}
-	const delayMs = Math.max(1, Math.round(1000 / Math.max(1, frameRate)));
-	return await sharp(frameBuffers, {
-		animated: true,
-		join: { animated: true },
-	})
-		.resize({
-			width: DISCORD_STICKER_TARGET_SIZE,
-			height: DISCORD_STICKER_TARGET_SIZE,
-			fit: "contain",
-			background: { r: 0, g: 0, b: 0, alpha: 0 },
-		})
-		.webp({
-			quality: DISCORD_STICKER_WEBP_QUALITY,
-			effort: DISCORD_STICKER_WEBP_EFFORT,
-			loop: 0,
-			delay: new Array(frameBuffers.length).fill(delayMs),
-		})
-		.toBuffer();
+	return null;
 };
 
 const convertRasterStickerBufferToWebp = async ({
@@ -274,6 +319,36 @@ export const createStickerSendContentNormalizer = ({
 	fetchBuffer = null,
 } = {}) => {
 	let lottieDependencyMissingLogged = false;
+	let renderTail = Promise.resolve();
+	const recent = new Map();
+	const convertLottie = async (sourceBuffer, logger) => {
+		const animationData = JSON.parse(sourceBuffer.toString("utf8"));
+		const renderedFrames = await renderLottieStickerFrameBuffers(animationData);
+		if (!renderedFrames?.frameBuffers?.length) {
+			if (!lottieDependencyMissingLogged) {
+				lottieDependencyMissingLogged = true;
+				logger?.warn?.(
+					"Discord Lottie sticker support is unavailable because the runtime renderer dependencies could not be loaded",
+				);
+			}
+			return null;
+		}
+		const animatedStickerBuffer = await encodePngSequenceToAnimatedSticker({
+			...renderedFrames,
+			getImageSharp,
+		});
+		if (!animatedStickerBuffer?.length) {
+			return null;
+		}
+		return {
+			sticker: animatedStickerBuffer,
+			mimetype: "image/webp",
+			isAnimated: renderedFrames.frameBuffers.length > 1,
+			width: DISCORD_STICKER_TARGET_SIZE,
+			height: DISCORD_STICKER_TARGET_SIZE,
+		};
+	};
+
 	const loggerForCall = () =>
 		typeof getLogger === "function" ? getLogger() : getLogger;
 	return async ({ attachment, jid, discordMessageId } = {}) => {
@@ -308,33 +383,26 @@ export const createStickerSendContentNormalizer = ({
 
 		try {
 			if (isLottieStickerAttachment(attachment, normalizedMime)) {
-				const animationData = JSON.parse(sourceBuffer.toString("utf8"));
-				const renderedFrames =
-					await renderLottieStickerFrameBuffers(animationData);
-				if (!renderedFrames?.frameBuffers?.length) {
-					if (!lottieDependencyMissingLogged) {
-						lottieDependencyMissingLogged = true;
-						logger?.warn?.(
-							"Discord Lottie sticker support is unavailable because the runtime renderer dependencies could not be loaded",
-						);
+				// Bound simultaneous canvas and WebP allocations. Look up completed
+				// results inside the queue so concurrent repeats only render once.
+				const key = createHash("sha256").update(sourceBuffer).digest("hex");
+				const job = renderTail.then(async () => {
+					if (recent.has(key)) return recent.get(key);
+					const result = await convertLottie(sourceBuffer, logger);
+					if (result) {
+						recent.set(key, result);
+						if (recent.size > MAX_RECENT_ANIMATIONS)
+							recent.delete(recent.keys().next().value);
 					}
-					return null;
-				}
-				const animatedStickerBuffer = await encodePngSequenceToAnimatedSticker({
-					frameBuffers: renderedFrames.frameBuffers,
-					frameRate: renderedFrames.frameRate,
-					getImageSharp,
+					return result;
 				});
-				if (!animatedStickerBuffer?.length) {
-					return null;
-				}
-				return {
-					sticker: animatedStickerBuffer,
-					mimetype: "image/webp",
-					isAnimated: true,
-					width: DISCORD_STICKER_TARGET_SIZE,
-					height: DISCORD_STICKER_TARGET_SIZE,
-				};
+				renderTail = job.then(
+					() => {},
+					() => {},
+				);
+				// Outbound handling may add a caption or mentions to this send.
+				const result = await job;
+				return result ? { ...result } : null;
 			}
 
 			const normalizedSticker = await convertRasterStickerBufferToWebp({

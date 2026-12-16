@@ -10,7 +10,7 @@ Persistent app and WhatsApp authentication state lives in `storage/wa2dc.sqlite`
 
 Fixed SQL statements are prepared lazily and reused only for the lifetime of that database connection. Closing the store, including after failed encryption setup, releases the statement cache before another initialization. Statement reuse changes no tables, payload formats, encryption envelopes, or pruning rules.
 
-Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. Existing raw read/write/delete methods remain available. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
+Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. Existing raw read/write/delete methods remain available. Each message cache write and its pruning run in a single transaction. A pruning failure rolls back the write. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
 
 A stream error carrying an `ack` with `class="status"` can receive Baileys' fallback code 500. WA2DC retries this disconnect with the existing SQLite credentials and keys. An actual logout still clears the session for pairing.
 
@@ -55,7 +55,7 @@ Working-directory artifacts:
 - `crash-report.pending-*.txt`: private, uniquely written or atomically claimed crash reports; consecutive failures remain separate, successful delivery removes only its owned spool file, and failed delivery retains it for startup recovery
 - `restart.flag`: JSON restart request consumed and removed by `src/runner.js`
 
-Packaged installations store disposable, versioned dependency trees in the [platform cache](../configuration.md#media-tooling). Each directory key includes the platform, CPU, Node module ABI and inventory digest. On Unix, directories must be owned by the account and private (`0700`), with regular files at `0600`. Windows uses the account’s filesystem permissions. No user state belongs in the cache. Installation and repair use private `.install-*` directories and move damaged trees aside locally before replacement.
+Packaged installations store disposable, versioned dependency trees in the [platform cache](../configuration.md#media-tooling). The executable groups small files into blocks up to 256 KiB and keeps larger files separate. Extraction checks every file against its original SHA-256 digest and size before publishing the verified tree. Each directory key includes the platform, CPU, Node module ABI and inventory digest. On Unix, directories must be owned by the account and private (`0700`), with regular files at `0600`. Windows uses the account’s filesystem permissions. No user state belongs in the cache. Installation and repair use private `.install-*` directories and move damaged trees aside locally before replacement.
 
 A temporary PID file per running worker protects active cache directories. On startup, WA2DC can remove inactive copies for the same platform and architecture after 30 days. It keeps the most recently used alternative for rollback.
 

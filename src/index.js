@@ -15,6 +15,7 @@ import {
 	replayQueuedCrashReport,
 	writePendingCrashReportAtomic,
 } from "./crashReportQueue.js";
+import { discardWebhook } from "./discord/webhookClients.js";
 import discordHandler from "./discordHandler.js";
 import { cleanupActiveWhatsAppDiscordMediaStaging } from "./internal/whatsappDiscordMediaStaging.js";
 import { removeLegacyMarker } from "./legacyRuntime.js";
@@ -180,6 +181,7 @@ suppressSecretBearingDependencyConsoleLogs();
 		save: () => persistenceShutdown.save(),
 		report: reportProcessExit,
 		destroyDiscord: async () => {
+			for (const jid of Object.keys(state.goccRuns)) discardWebhook(jid);
 			state.dcClient?.destroy?.();
 			await closeDiscordRestAgent();
 		},

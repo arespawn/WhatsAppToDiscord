@@ -46,9 +46,14 @@ function privateEntry(stats, dir) {
 function inventory(files) {
 	const entries = new Map();
 	for (const entry of files) {
-		const { file, size, sha256 } = entry;
+		const { file, size, sha256, part, offset } = entry;
 		if (
 			!/^[a-f0-9]{64}$/u.test(sha256) ||
+			!Number.isSafeInteger(part) ||
+			part < 0 ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Number.isSafeInteger(offset + size) ||
 			!Number.isSafeInteger(size) ||
 			size < 0 ||
 			(file !== "package.json" && !file.startsWith("node_modules/")) ||
@@ -75,9 +80,25 @@ function inventory(files) {
 	return entries;
 }
 
+// Share one buffer across the tree, including large native libraries.
+function fileDigest(file, buffer) {
+	const hash = createHash("sha256");
+	const fd = fs.openSync(file, "r");
+	try {
+		for (;;) {
+			const bytes = fs.readSync(fd, buffer);
+			if (!bytes) return hash.digest("hex");
+			hash.update(buffer.subarray(0, bytes));
+		}
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 // Check every path, including unexpected files that could shadow a dependency.
 // Never follow a symlink, including at the root of a cached installation.
 function matches(directory, entries) {
+	const buffer = Buffer.allocUnsafe(256 * 1024);
 	let count = 0;
 	function visit(relative) {
 		const absolute = path.join(directory, relative);
@@ -95,7 +116,7 @@ function matches(directory, entries) {
 				if (
 					!privateEntry(stats, false) ||
 					stats.size !== item.size ||
-					digest(fs.readFileSync(file)) !== item.sha256
+					fileDigest(file, buffer) !== item.sha256
 				)
 					return false;
 			}
@@ -136,13 +157,25 @@ export function prepareRuntimeCache({
 	if (matches(directory, entries)) return directory;
 	const staging = fs.mkdtempSync(path.join(root, ".install-"));
 	try {
-		for (const { file, sha256, size } of files) {
-			const data = fs.readFileSync(path.join(source, "payload", sha256));
-			if (data.length !== size || digest(data) !== sha256)
-				throw new Error("Damaged embedded runtime file");
-			const target = path.join(staging, file);
-			fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-			fs.writeFileSync(target, data, { flag: "wx", mode: 0o600 });
+		const directories = new Set([staging]);
+		for (const [part, items] of Map.groupBy(files, (item) => item.part)) {
+			const block = fs.readFileSync(path.join(source, "payload", String(part)));
+			let end = 0;
+			for (const { file, sha256, offset, size } of items) {
+				const data = block.subarray(offset, offset + size);
+				if (offset > end || data.length !== size || digest(data) !== sha256)
+					throw new Error("Damaged embedded runtime file");
+				end = Math.max(end, offset + size);
+				const target = path.join(staging, file);
+				const directory = path.dirname(target);
+				if (!directories.has(directory)) {
+					fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+					directories.add(directory);
+				}
+				fs.writeFileSync(target, data, { flag: "wx", mode: 0o600 });
+			}
+			if (end !== block.length)
+				throw new Error("Damaged embedded runtime block");
 		}
 		if (!matches(staging, entries))
 			throw new Error("Runtime verification failed");

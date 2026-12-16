@@ -6,13 +6,10 @@ import {
 	getChatTargetChannelId,
 	isThreadChatLink,
 } from "../chatLinks.js";
-import {
-	createDiscordRestOptions,
-	createDiscordWebhookClient,
-} from "../clientFactories.js";
 import { warnMissingPermissions } from "../discordPermissions.js";
 import { escapeRegex } from "../internal/strings.js";
 import state from "../state.js";
+import { discardWebhook, storedWebhookClient } from "./webhookClients.js";
 
 function ensureWebhookReplySupport(webhook) {
 	if (!webhook) return webhook;
@@ -462,7 +459,7 @@ const createChannels = (whatsapp) => {
 				...existingChat,
 				...created.chatLink,
 			};
-			delete state.goccRuns[normalizedJid];
+			discardWebhook(normalizedJid);
 			return attachWebhookChatMetadata(
 				created.webhook,
 				state.chats[normalizedJid],
@@ -481,13 +478,7 @@ const createChannels = (whatsapp) => {
 					let webhook;
 					if (existingChat.id && existingChat.token) {
 						webhook = ensureWebhookReplySupport(
-							createDiscordWebhookClient(
-								{
-									id: existingChat.id,
-									token: existingChat.token,
-								},
-								{ rest: createDiscordRestOptions() },
-							),
+							storedWebhookClient(existingChat),
 						);
 					} else if (existingChat.channelId) {
 						const channel = await this.getChannel(existingChat.channelId);
@@ -539,7 +530,8 @@ const createChannels = (whatsapp) => {
 			try {
 				return await inFlight;
 			} catch (err) {
-				delete state.goccRuns[normalizedJid];
+				if (state.goccRuns[normalizedJid] === inFlight)
+					delete state.goccRuns[normalizedJid];
 				throw err;
 			}
 		},
@@ -599,15 +591,22 @@ const createChannels = (whatsapp) => {
 					return error.code === 10003;
 				}
 			};
+			// A regular chat has the same host and target. Forum threads share a host.
+			const checks = new Map();
+			const checkDeleted = (id) => {
+				if (!checks.has(id)) checks.set(id, isDeleted(id));
+				return checks.get(id);
+			};
 			for (const [jid, chatLink] of Object.entries(state.chats)) {
 				const hostChannelId = getChatHostChannelId(chatLink);
 				const targetChannelId = getChatTargetChannelId(chatLink);
 				const deleted = await Promise.all([
-					isDeleted(hostChannelId),
-					isDeleted(targetChannelId),
+					checkDeleted(hostChannelId),
+					checkDeleted(targetChannelId),
 				]);
-				if (deleted.some(Boolean)) {
+				if (deleted.some(Boolean) && state.chats[jid] === chatLink) {
 					delete state.chats[jid];
+					discardWebhook(jid);
 				}
 			}
 
@@ -622,18 +621,27 @@ const createChannels = (whatsapp) => {
 				}
 			}
 
+			const linked = new Set();
+			for (const link of Object.values(state.chats)) {
+				linked.add(getChatHostChannelId(link));
+				linked.add(getChatTargetChannelId(link));
+			}
 			for (const [, channel] of guild.channels.cache) {
 				if (
 					channel.id !== state.settings.ControlChannelID &&
 					state.settings.Categories.includes(channel.parentId) &&
-					!this.channelIdToJid(channel.id) &&
-					!this.hostChannelIdToJids(channel.id).length &&
+					!linked.has(channel.id) &&
 					!this.isManagedThreadHostChannel(channel) &&
 					channel
 						.permissionsFor(guild.members.me)
 						?.has(discordJs.PermissionFlagsBits.ManageChannels)
 				) {
-					await channel.edit({ parent: null });
+					// A link may have been added during an earlier Discord edit.
+					if (
+						!this.channelIdToJid(channel.id) &&
+						!this.hostChannelIdToJids(channel.id).length
+					)
+						await channel.edit({ parent: null });
 				}
 			}
 		},

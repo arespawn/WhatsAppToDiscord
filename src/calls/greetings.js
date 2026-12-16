@@ -1,4 +1,5 @@
 import { loadAttachmentBuffer } from "../internal/attachmentBuffer.js";
+import { monoOpusSamples } from "../internal/oggOpus.js";
 import sqliteStore from "../persistence/sqliteStore.js";
 import { builtin } from "./greetingFiles.js";
 
@@ -52,33 +53,8 @@ export function readWave(file) {
 }
 
 export function isVoiceNote(file) {
-	let pos = 0,
-		serial,
-		ended = false;
-	while (pos + 27 <= file.length && !ended) {
-		if (file.toString("ascii", pos, pos + 4) !== "OggS" || file[pos + 4] !== 0)
-			return false;
-		const start = pos + 27 + file[pos + 26];
-		if (start > file.length) return false;
-		const size = file
-			.subarray(pos + 27, start)
-			.reduce((total, b) => total + b, 0);
-		if (!pos) {
-			serial = file.readUInt32LE(14);
-			if (
-				size !== 19 ||
-				file.toString("ascii", start, start + 8) !== "OpusHead" ||
-				file[start + 9] !== 1
-			)
-				return false;
-		}
-		if (file.readUInt32LE(pos + 14) !== serial) return false;
-		const samples = file.readBigInt64LE(pos + 6);
-		if (samples > 48000n * 90n) return false;
-		ended = Boolean(file[pos + 5] & 4) && samples > 24000n;
-		pos = start + size;
-	}
-	return ended && pos === file.length;
+	const samples = monoOpusSamples(file);
+	return samples !== null && samples > 24000n && samples <= 48000n * 90n;
 }
 
 export function greeting(kind) {

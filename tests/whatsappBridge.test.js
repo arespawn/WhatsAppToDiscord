@@ -111,7 +111,6 @@ const setupWhatsAppHarness = async ({
 		utils.discord.getControlChannel = async () => controlChannel;
 
 		utils.whatsapp = {
-			_profilePicsCache: {},
 			sendQR() {},
 			getId: (...args) => originalWhatsappUtils.getId(...args),
 			getMessageType: (...args) => getMessageType(...args),

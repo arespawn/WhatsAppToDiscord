@@ -12,6 +12,7 @@ import {
 	buildWordBoundaryMentionRegex,
 	WHATSAPP_MENTION_ALL_REGEX,
 } from "./mentions.js";
+import { profilePicture } from "./profilePictures.js";
 
 const createMessages = (discord) => {
 	return {
@@ -212,16 +213,11 @@ const createMessages = (discord) => {
 				const nMsgType = this.getMessageType(rawMsg.message[msgType]);
 				return [nMsgType, rawMsg.message[msgType].message[nMsgType]];
 			} else if (msgType === "editedMessage") {
-				const nMsgType = this.getMessageType({
-					message:
-						rawMsg.message[msgType].message.protocolMessage.editedMessage,
-				});
-				return [
-					nMsgType,
-					rawMsg.message[msgType].message.protocolMessage.editedMessage[
-						nMsgType
-					],
-				];
+				// Baileys can fold a messages.update directly into a queued upsert.
+				const body = rawMsg.message.editedMessage?.message;
+				const edited = body?.protocolMessage?.editedMessage ?? body;
+				const type = this.getMessageType({ message: edited });
+				return [type, edited?.[type]];
 			}
 			return [msgType, rawMsg.message[msgType]];
 		},
@@ -280,18 +276,13 @@ const createMessages = (discord) => {
 				"pinInChatMessage",
 			].find((el) => Object.hasOwn(rawMsg.message || {}, el));
 		},
-		_profilePicsCache: {},
-		async getProfilePic(rawMsg, senderJid) {
+		async getProfilePic(rawMsg, senderJid, client = state.waClient) {
 			const jid =
 				senderJid ?? (await this.getSenderJid(rawMsg, rawMsg?.key?.fromMe));
-			const customAvatar = state.settings.CustomContactAvatars?.[jid];
-			if (customAvatar) return customAvatar;
-			if (this._profilePicsCache[jid] === undefined) {
-				this._profilePicsCache[jid] = await state.waClient
-					.profilePictureUrl(jid, "preview")
-					.catch(() => null);
-			}
-			return this._profilePicsCache[jid];
+			return (
+				state.settings.CustomContactAvatars?.[jid] ||
+				profilePicture(client, jid)
+			);
 		},
 		getId(rawMsg) {
 			return (

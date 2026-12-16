@@ -84,7 +84,7 @@ Keep these checks dependency-free and network-free. External links are verified 
 
 - `npm run bundle` bundles `src/runner.js` to ESM `out.js` for Node smoke checks.
 - `npm run bundle:pkg` bundles the same entry to pkg-safe CJS `out.cjs`; avoid base64 data-URL bootstraps that inflate packaged stacks and startup heap.
-- Both bundles remove whitespace and comments while preserving identifier names; generated artifacts remain disposable.
+- Both bundles minify whitespace and syntax while preserving identifier names. Generated artifacts remain disposable. Packaging rejects numbered copies alongside their original dependencies. Reinstall with `npm ci` in an unsynced checkout if this happens.
 - `@yao-pkg/pkg` is pinned by the build scripts/workflow and packages `out.cjs` with `--no-bytecode`.
 - Build on each native target after `npm ci`. The embedded payload includes the patched Baileys copy, VoIP and Signal WASM, Opus, DAVE, data channels and media libraries. Validate a standalone executable copied out of the checkout with a fresh cache.
 - Signed schema-1 manifests retain the complete four-target map, tag, commit, channel, sizes, SHA-256 digests and signature filenames. The signed `runtimeMode` field selects `embedded`. Unknown modes fail validation.

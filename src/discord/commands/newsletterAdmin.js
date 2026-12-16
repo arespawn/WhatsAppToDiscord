@@ -7,6 +7,7 @@ import {
 	resolveNewsletterJidFromCommand,
 	resolveUserJidOption,
 } from "../newsletters.js";
+import { discardWebhook } from "../webhookClients.js";
 
 const newsletterAdminCommands = {
 	newsletterchangeowner: {
@@ -166,7 +167,7 @@ const newsletterAdminCommands = {
 				(entry) => utils.whatsapp.formatJid(entry) !== jid,
 			);
 			delete state.chats[jid];
-			delete state.goccRuns[jid];
+			discardWebhook(jid);
 			await ctx.reply(
 				`Deleted newsletter \`${formatNewsletterJidForReply(jid)}\` and removed local bridge mapping.`,
 			);

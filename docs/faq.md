@@ -94,6 +94,10 @@ WhatsApp represents GIF playback as a video payload. WA2DC uses `ffmpeg` to crea
 
 If the converted GIF exceeds Discord's upload limit, WA2DC also keeps the original video. Conversion downloads use the same size limit and 60-second deadline as other WhatsApp attachments; oversized input follows your local-download settings.
 
+### Discord photo and video albums take time to appear
+
+The bridge uploads up to two items at a time and sends the album once all its files are ready. Large videos can take a while on a slow upload connection. Sending the same post again can create a second album.
+
 ### A Discord image arrives as a file
 
 WA2DC uses `sharp` to normalize unsupported static images. If the library is unavailable or the image cannot be decoded safely, it falls back to a document rather than dropping it.

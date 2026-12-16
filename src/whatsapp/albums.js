@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import {
 	generateWAMessageFromContent,
 	prepareWAMessageMedia,
@@ -57,6 +58,53 @@ const buildAlbumRelayOptions = ({ client, jid, messageId } = {}) => {
 	};
 };
 
+// Baileys encrypts each chunk into a new buffer. Feed it slices of large
+// in-memory items so a pair of conversions does not need two full-size copies.
+function* slices(buffer, size) {
+	for (let offset = 0; offset < buffer.length; offset += size) {
+		yield buffer.subarray(offset, offset + size);
+	}
+}
+
+const streamLargeItem = (content, kind) => {
+	const buffer = content[kind];
+	const size = 256 * 1024;
+	if (!Buffer.isBuffer(buffer) || buffer.length <= size) return content;
+	return {
+		...content,
+		[kind]: { stream: Readable.from(slices(buffer, size)) },
+	};
+};
+
+// Two uploads per album. Finish any in-flight work before the caller can
+// retry a failed batch, and relay only after all items are ready in order.
+const prepareAlbumMedia = async (contents, options) => {
+	const media = new Array(contents.length);
+	let next = 0;
+	let failure;
+	const worker = async () => {
+		while (next < contents.length && !failure) {
+			const index = next++;
+			const content = contents[index];
+			const kind = getAlbumEligibleMediaKind(content);
+			const messageType = kind === "image" ? "imageMessage" : "videoMessage";
+			const prepared = await prepareWAMessageMedia(
+				streamLargeItem(content, kind),
+				options,
+			);
+			const payload = prepared?.[messageType];
+			if (!payload) throw new Error("Missing prepared album item");
+			media[index] = { messageType, payload: { ...payload } };
+		}
+	};
+	const stop = (err) => {
+		failure ??= err || new Error("Unable to prepare album item");
+	};
+	await Promise.all([worker().catch(stop), worker().catch(stop)]);
+	if (failure) throw failure;
+	return media;
+};
+
 const sendMediaAlbumToWhatsApp = async ({
 	client,
 	jid,
@@ -72,28 +120,19 @@ const sendMediaAlbumToWhatsApp = async ({
 		jid,
 		messageId: discordMessageId,
 	});
-	if (!relayBaseOptions || !Array.isArray(contents) || contents.length < 2) {
+	if (
+		!relayBaseOptions ||
+		!Array.isArray(contents) ||
+		contents.length < 2 ||
+		!contents.every(getAlbumEligibleMediaKind)
+	) {
 		return null;
 	}
 
 	let startedRelay = false;
 	let sentChildren = 0;
 	try {
-		const preparedMedia = [];
-		for (const content of contents) {
-			const mediaKind = getAlbumEligibleMediaKind(content);
-			if (!mediaKind) {
-				return null;
-			}
-			const prepared = await prepareWAMessageMedia(content, relayBaseOptions);
-			const messageType =
-				mediaKind === "image" ? "imageMessage" : "videoMessage";
-			const payload = prepared?.[messageType];
-			if (!payload) {
-				return null;
-			}
-			preparedMedia.push({ messageType, payload: { ...payload } });
-		}
+		const preparedMedia = await prepareAlbumMedia(contents, relayBaseOptions);
 
 		const parentMessage = generateWAMessageFromContent(
 			jid,

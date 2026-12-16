@@ -9,6 +9,7 @@ import { registerForwarding } from "./discord/forwarding.js";
 import { registerInteractions } from "./discord/interactions.js";
 import { createMessageContext } from "./discord/messageContext.js";
 import { registerTyping } from "./discord/typing.js";
+import { discardWebhook } from "./discord/webhookClients.js";
 import state from "./state.js";
 import utils from "./utils.js";
 
@@ -47,7 +48,7 @@ const removeDeletedLinkedChannel = (channel) => {
 	const hostJids = utils.discord.hostChannelIdToJids?.(channel?.id) || [];
 	for (const jid of [...new Set([...targetJids, ...hostJids])]) {
 		delete state.chats[jid];
-		delete state.goccRuns[jid];
+		discardWebhook(jid);
 	}
 };
 

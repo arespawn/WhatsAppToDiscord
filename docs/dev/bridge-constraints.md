@@ -18,6 +18,8 @@ For Baileys retries, return a stored payload only when the requested and stored 
 
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 
+Baileys can deliver an edit inside a protocol message, directly inside a buffered upsert, or as a separate update for a mapped message. Use the original target ID and the same routing and echo checks. Skip incomplete edits without interrupting the rest of the batch. Keep the original stored payload for retries and message secrets when applying a mapped edit.
+
 ## WhatsApp identity
 
 WhatsApp contacts may be represented by PN JIDs, LIDs, or discovered PN↔LID pairs. Use shared helpers such as:
@@ -116,3 +118,13 @@ Relay setup permits a 10-second attempt and one 8-second retry within the engine
 The receptionist owns the same session as a live answer. Claim it before awaiting Discord cleanup. Validate attachment permission and the offer before accepting. Only subscribe for recording after the entire greeting and beep play. Hangup may end the receiver before the stream emits end, so finalize partial audio exactly once. Never connect a Discord microphone in this phase. Recheck the chat mapping before uploading. Preserve terminal notices while resolving a new caller. Only live unanswered or declined direct offers can trigger follow-ups. Reserve the caller cooldown and track the outbound ID before sending.
 
 The built-in prompts use stock female speech generated offline with Chatterbox Multilingual (Greek) and Kokoro-82M af_heart (English and voice reference). No caller recordings are used for generation. Check both languages, the tone and the voice note on a paired test phone before promotion. The ESM and packaged builds embed both files through scripts/buildPkgBundle.js.
+
+## Reusing lookups
+
+A message can reuse its resolved channel and sender during one upsert. Check self and participant identity first. Keep quote attribution separate. A reaction only scans alternate mappings on a direct miss. Album deletion still needs every matching ID.
+
+Whitelist checks index each nonempty settings array once and freeze it. Replace the array on edits, including PN/LID migration. Run `node scripts/benchmarkBridge.js` against synthetic contacts and mappings. Pass another installed checkout as the first argument to measure that revision with the same workloads.
+
+Each WhatsApp socket has its own cache of up to 1,024 recently used profile previews. Concurrent readers share a request. Contact changes replace pending previews, and a missing preview can be retried after one minute. Custom avatars always take priority.
+
+Only clients constructed from stored webhook credentials own Discord REST timers. Release these clients when their link is permanently discarded. A command that can restore a link on failure must keep the original client until the save succeeds. Guild webhooks and the shared HTTP agent have separate owners.

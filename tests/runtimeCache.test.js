@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+	assertRuntimeFilename,
+	createPayloadWriter,
+} from "../scripts/embeddedRuntime.js";
+import {
 	digest,
 	prepareRuntimeCache,
 	runtimeCacheRoot,
@@ -16,16 +20,16 @@ function fixture(t) {
 	const root = path.join(source, "private");
 	const version = "v1.0.0";
 	const wa2dc = { version, platform: process.platform, arch: process.arch };
-	const files = [];
-	fs.mkdirSync(path.join(source, "payload"));
+	const { files, add, flush } = createPayloadWriter(source);
 	for (const [file, content] of [
 		["package.json", JSON.stringify({ wa2dc })],
 		["node_modules/sample/index.js", "module.exports=1"],
+		["node_modules/sample/big", Buffer.alloc(300 * 1024, 1)],
+		["node_modules/sample/empty", ""],
 	]) {
-		const sha256 = digest(content);
-		fs.writeFileSync(path.join(source, "payload", sha256), content);
-		files.push({ file, size: content.length, sha256 });
+		add(file, Buffer.from(content));
 	}
+	flush();
 	const update = () =>
 		fs.writeFileSync(
 			path.join(source, "payload.json"),
@@ -49,6 +53,12 @@ test("fresh and warm caches verify content, rebuild damaged files and reject amb
 	fs.writeFileSync(target, "module.exports=2");
 	prepareRuntimeCache(options);
 	assert.equal(fs.readFileSync(target, "utf8"), "module.exports=1");
+	const big = path.join(dir, "node_modules", "sample", "big");
+	const corrupted = fs.readFileSync(big);
+	corrupted[corrupted.length - 1] = 2;
+	fs.writeFileSync(big, corrupted);
+	prepareRuntimeCache(options);
+	assert.equal(fs.readFileSync(big).at(-1), 1);
 	const extra = path.join(dir, "node_modules", "sample.js");
 	fs.writeFileSync(extra, "throw new Error()");
 	prepareRuntimeCache(options);
@@ -65,7 +75,7 @@ test("bad payloads, paths and versions fail without publishing a partial runtime
 		() => prepareRuntimeCache({ ...opts, version: "v0.1.0" }),
 		/does not match/,
 	);
-	fs.unlinkSync(path.join(opts.source, "payload", opts.files[1].sha256));
+	fs.unlinkSync(path.join(opts.source, "payload", String(opts.files[1].part)));
 	assert.throws(() => prepareRuntimeCache(opts), /ENOENT/);
 	assert.deepEqual(fs.readdirSync(opts.root), []);
 	for (const file of [
@@ -141,4 +151,64 @@ test("pruning keeps the current and previous builds, active workers and unrelate
 		[active, ...dirs].map((dir) => fs.existsSync(dir)),
 		[true, false, true, true, true],
 	);
+});
+
+test("packed runtime reuses identical bytes, isolates large files and rejects numbered copies", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-payload-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const { add, flush, files } = createPayloadWriter(dir);
+	add("a", Buffer.from("one"));
+	add("b", Buffer.from("two"));
+	add("c", Buffer.alloc(300 * 1024));
+	add("d", Buffer.from("two"));
+	add("e", Buffer.from("three"));
+	flush();
+	assert.deepEqual(
+		files.map((f) => [f.part, f.offset]),
+		[
+			[0, 0],
+			[0, 3],
+			[1, 0],
+			[0, 3],
+			[2, 0],
+		],
+	);
+	assert.equal(
+		fs.readFileSync(path.join(dir, "payload", "0"), "utf8"),
+		"onetwo",
+	);
+	assertRuntimeFilename(dir, "chapter 2.js");
+	fs.writeFileSync(path.join(dir, "chapter.js"), "");
+	for (const n of [2, 3, 10, 12])
+		assert.throws(
+			() => assertRuntimeFilename(dir, `chapter ${n}.js`),
+			/npm ci/,
+		);
+});
+
+test("bad offsets, excess bytes and corruption cannot publish a packed runtime", (t) => {
+	const opts = fixture(t);
+	const file = path.join(opts.source, "payload", "0");
+	const original = fs.readFileSync(file);
+	for (const bytes of [
+		original.subarray(0, -1),
+		Buffer.concat([original, Buffer.alloc(1)]),
+		Buffer.alloc(original.length),
+	]) {
+		fs.writeFileSync(file, bytes);
+		assert.throws(() => prepareRuntimeCache(opts), /Damaged/);
+		assert.deepEqual(fs.readdirSync(opts.root), []);
+	}
+	fs.writeFileSync(file, original);
+	for (const fields of [
+		{ part: "../escape" },
+		{ part: -1 },
+		{ part: 0, offset: -1 },
+		{ offset: 0.25 },
+		{ offset: Number.MAX_SAFE_INTEGER },
+	]) {
+		Object.assign(opts.files[1], fields);
+		opts.update();
+		assert.throws(() => prepareRuntimeCache(opts), /inventory/);
+	}
 });

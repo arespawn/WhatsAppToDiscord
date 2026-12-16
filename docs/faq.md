@@ -86,7 +86,7 @@ Place `.env` beside the packaged executable. Source runs use `.env` from the cur
 
 ### Discord voice messages fail on WhatsApp
 
-Install `ffmpeg` for the most compatible Opus/Ogg voice-note conversion. Without it, WA2DC attempts a raw audio send that some WhatsApp clients may reject.
+WA2DC sends mono Ogg Opus voice notes directly. Install `ffmpeg` for other formats that need conversion. Without it, WA2DC tries the original audio, which some WhatsApp clients may reject.
 
 ### WhatsApp audio does not play on an older Discord client
 
@@ -105,6 +105,8 @@ WA2DC uses `sharp` to normalize unsupported static images. If the library is una
 ### A Discord sticker is not converted
 
 Static and animated sticker conversion uses `sharp`, `canvas`, `jsdom` and `lottie-web`. For packaged builds, check the [runtime cache](#how-do-i-refresh-the-packaged-runtime) and the startup log.
+
+Discord Lottie animations keep the full loop up to 10 seconds. WA2DC targets up to 60 fps and combines identical frames. Complex animations may show a small transparent border or fewer frames to fit WhatsApp’s sticker size limit.
 
 ### Some WhatsApp stickers fail to download for Discord
 

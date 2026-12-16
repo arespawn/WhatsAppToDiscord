@@ -66,6 +66,7 @@ await esbuild.build({
 	entryPoints: ["src/runner.js"],
 	bundle: true,
 	minifyWhitespace: true,
+	minifySyntax: true,
 	platform: "node",
 	format: esm ? "esm" : "cjs",
 	external: esm ? ["sharp", "link-preview-js"] : [],

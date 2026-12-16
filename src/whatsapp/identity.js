@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { discardWebhook } from "../discord/webhookClients.js";
 import state from "../state.js";
 import storage from "../storage.js";
 
@@ -151,9 +152,19 @@ const identity = {
 			}
 			delete container[legacy];
 		};
+		// If the destination already has its own link, don't move a different
+		// webhook there just because it hasn't received a message yet.
+		if (
+			state.goccRuns[legacy] &&
+			(state.chats[fresh] || state.goccRuns[fresh]) &&
+			state.goccRuns[legacy] !== state.goccRuns[fresh]
+		) {
+			discardWebhook(legacy);
+		} else {
+			migrateKey(state.goccRuns);
+		}
 		migrateKey(state.chats);
 		migrateKey(state.contacts);
-		migrateKey(state.goccRuns);
 		migrateKey(state.settings?.WhatsAppDiscordMentionLinks);
 		migrateKey(state.settings?.CustomContactAvatars);
 		const whitelist = state.settings?.Whitelist;

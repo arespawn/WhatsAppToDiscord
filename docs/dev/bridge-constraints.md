@@ -20,6 +20,8 @@ For Baileys retries, return a stored payload only when the requested and stored 
 
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 
+Baileys can deliver an edit inside a protocol message, directly inside a buffered upsert, or as a separate update for a mapped message. Use the original target ID and the same routing and echo checks. Skip incomplete edits without interrupting the rest of the batch. Keep the original stored payload for retries and message secrets when applying a mapped edit.
+
 ## WhatsApp identity
 
 WhatsApp contacts may be represented by PN JIDs, LIDs, or discovered PN↔LID pairs. Use shared helpers such as:
@@ -71,8 +73,11 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Mirror WhatsApp view-once media as Discord spoiler attachments.
 - Deduplicate Discord animated uploads/provider embeds and prefer the true animated candidate over static previews.
 - Convert WhatsApp `gifPlayback` video to a Discord GIF when `ffmpeg` is available; preserve the original video on failure.
+- For mono Ogg Opus voice notes, keep the original bytes, declare the Opus codec and adapt Discord's waveform to 64 samples when available. Keep the FFmpeg path for other audio that needs conversion. Greeting upload duration limits are separate.
 - Preserve WhatsApp audio by default. Convert to MP3 only when configured and fall back to the original attachment.
-- Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available.
+- Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available. Keep zero-scale Lottie layers invisible without passing a singular transform to the native canvas. The packaged smoke test exercises that case.
+
+Discord Lottie stickers sample the full timeline at up to 60 fps, 180 frames and 10 seconds. Compute millisecond delays from frame boundaries. Merge identical frames and keep their duration. Render one animation at a time and keep at most six successful conversions by content hash. Dense clips use a 32-pixel inset on the 512-pixel canvas. Reduce the sample count if the lossless WebP exceeds the [WhatsApp sticker size guideline](https://github.com/WhatsApp/stickers/blob/main/Android/README.md).
 - Keep Discord-to-WhatsApp bare-URL normalization narrow enough that email addresses remain unchanged.
 
 ## WhatsApp Status
@@ -123,3 +128,7 @@ The built-in prompts use stock female speech generated offline with Chatterbox M
 A message can reuse its resolved channel and sender during one upsert. Check self and participant identity first. Keep quote attribution separate. A reaction only scans alternate mappings on a direct miss. Album deletion still needs every matching ID.
 
 Whitelist checks index each nonempty settings array once and freeze it. Replace the array on edits, including PN/LID migration. Run `node scripts/benchmarkBridge.js` against synthetic contacts and mappings. Pass another installed checkout as the first argument to measure that revision with the same workloads.
+
+Each WhatsApp socket has its own cache of up to 1,024 recently used profile previews. Concurrent readers share a request. Contact changes replace pending previews, and a missing preview can be retried after one minute. Custom avatars always take priority.
+
+Only clients constructed from stored webhook credentials own Discord REST timers. Release these clients when their link is permanently discarded. A command that can restore a link on failure must keep the original client until the save succeeds. Guild webhooks and the shared HTTP agent have separate owners.

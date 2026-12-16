@@ -10,7 +10,7 @@ Persistent app and WhatsApp authentication state lives in `storage/wa2dc.sqlite`
 
 Fixed SQL statements are prepared lazily and reused only for the lifetime of that database connection. Closing the store, including after failed encryption setup, releases the statement cache before another initialization. Statement reuse changes no tables, payload formats, encryption envelopes, or pruning rules.
 
-Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. Existing raw read/write/delete methods remain available. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
+Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. Existing raw read/write/delete methods remain available. Each message cache write and its pruning run in a single transaction. A pruning failure rolls back the write. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
 
 A stream error carrying an `ack` with `class="status"` can receive Baileys' fallback code 500. WA2DC retries this disconnect with the existing SQLite credentials and keys. An actual logout still clears the session for pairing.
 

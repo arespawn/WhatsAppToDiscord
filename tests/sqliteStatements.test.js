@@ -99,3 +99,26 @@ test("message capacity pruning preserves timestamp ties, disabled limits and fra
 		assert.equal(store.getMessageStore("d").value, "d");
 	});
 });
+
+test("message insertion, replacement and pruning commit or roll back together", async (t) => {
+	await withStore(() => {
+		const expiry = Date.now() + 60_000;
+		store.setMessageStore("existing", "original", expiry);
+		const prune = t.mock.method(store, "pruneMessageStore", () => {
+			store.clearMessageStore();
+			throw new Error("pruning failed");
+		});
+		for (const key of ["new", "existing"]) {
+			assert.throws(
+				() => store.writeAndPruneMessage(key, "changed", expiry, 1),
+				/pruning failed/,
+			);
+			assert.equal(store.getMessageStore("existing").value, "original");
+			assert.equal(store.getMessageStore("new"), null);
+		}
+		prune.mock.restore();
+		store.writeAndPruneMessage("new", "saved", expiry, 1);
+		assert.equal(store.getMessageStore("existing"), null);
+		assert.equal(store.getMessageStore("new").value, "saved");
+	});
+});

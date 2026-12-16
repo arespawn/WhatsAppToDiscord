@@ -42,6 +42,8 @@ An encrypted database fails startup when the passphrase is missing or wrong. The
 
 ## Runtime artifacts
 
+QuickTime remuxing uses a private, randomly named directory under the OS temporary directory. The source is created with mode 0600. Both files stay inside the 0700 directory. Remove it in a finally block after the converter exits, including timeout and error paths. A forced process termination can leave a temporary directory behind.
+
 Working-directory artifacts:
 
 - `.env`: optional source configuration; packaged binaries instead load it beside the executable

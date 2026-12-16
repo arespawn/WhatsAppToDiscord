@@ -18,6 +18,8 @@ For Baileys retries, return a stored payload only when the requested and stored 
 
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 
+Baileys can deliver an edit inside a protocol message, directly inside a buffered upsert, or as a separate update for a mapped message. Use the original target ID and the same routing and echo checks. Skip incomplete edits without interrupting the rest of the batch. Keep the original stored payload for retries and message secrets when applying a mapped edit.
+
 ## WhatsApp identity
 
 WhatsApp contacts may be represented by PN JIDs, LIDs, or discovered PN↔LID pairs. Use shared helpers such as:

@@ -71,6 +71,7 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Normalize unsupported static Discord images when possible, fall back to WhatsApp document delivery on failure, and precompute outbound JPEG thumbnails when tooling is available.
 - Before album selection, remux Discord QuickTime videos up to 25 MiB in ordinary chats. Use a single 60-second fetch deadline across guarded redirects and log only the fallback category. Only use inline MP4 for successful AVC output. Keep unsupported MOV files as documents. Skip newsletters, GIF playback and native MP4.
 - Send album-eligible image/video sets to ordinary WhatsApp chats as media albums; keep mixed or unsupported sets on the sequential fallback path. For newsletters, publish consecutive media in Discord order and collect their acknowledgments together. Track each upload by its outbound ID so a late acknowledgment affects only that attachment.
+- Prepare up to two media uploads per album concurrently. Stream large in-memory inputs in 256 KiB slices for encryption. Wait for in-flight work to finish before fallback, then relay successful albums in source order. Never retry an entire album once relay has started.
 - Mirror WhatsApp view-once media as Discord spoiler attachments.
 - Deduplicate Discord animated uploads/provider embeds and prefer the true animated candidate over static previews.
 - Convert WhatsApp `gifPlayback` video to a Discord GIF when `ffmpeg` is available; preserve the original video on failure.

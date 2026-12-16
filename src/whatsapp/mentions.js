@@ -22,10 +22,11 @@ const mentions = {
 		return converted;
 	},
 	getMentionedJids(text) {
-		const mentions = new Set();
-		if (!text) return [];
+		if (!text?.includes("@")) return [];
 
 		const cleaned = text.replace(/<@!?\d+>|<@&\d+>/g, "");
+		if (!cleaned.includes("@")) return [];
+		const mentions = new Set();
 		const lower = cleaned.toLowerCase();
 		const contactStore = state.waClient?.contacts || state.contacts || {};
 

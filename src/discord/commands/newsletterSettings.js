@@ -94,7 +94,7 @@ const newsletterSettingsCommands = {
 				state.settings.Whitelist.length &&
 				!state.settings.Whitelist.includes(newsletterJid)
 			) {
-				state.settings.Whitelist.push(newsletterJid);
+				state.settings.Whitelist = [...state.settings.Whitelist, newsletterJid];
 			}
 
 			const channelMention =

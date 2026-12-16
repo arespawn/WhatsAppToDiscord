@@ -71,6 +71,7 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Mirror WhatsApp view-once media as Discord spoiler attachments.
 - Deduplicate Discord animated uploads/provider embeds and prefer the true animated candidate over static previews.
 - Convert WhatsApp `gifPlayback` video to a Discord GIF when `ffmpeg` is available; preserve the original video on failure.
+- For mono Ogg Opus voice notes, keep the original bytes, declare the Opus codec and adapt Discord's waveform to 64 samples when available. Keep the FFmpeg path for other audio that needs conversion. Greeting upload duration limits are separate.
 - Preserve WhatsApp audio by default. Convert to MP3 only when configured and fall back to the original attachment.
 - Prefer Discord's sticker asset URL. Convert static and animated stickers through the dedicated renderer when available.
 - Keep Discord-to-WhatsApp bare-URL normalization narrow enough that email addresses remain unchanged.

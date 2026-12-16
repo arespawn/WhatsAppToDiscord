@@ -82,7 +82,7 @@ Place `.env` beside the packaged executable. Source runs use `.env` from the cur
 
 ### Discord voice messages fail on WhatsApp
 
-Install `ffmpeg` for the most compatible Opus/Ogg voice-note conversion. Without it, WA2DC attempts a raw audio send that some WhatsApp clients may reject.
+WA2DC sends mono Ogg Opus voice notes directly. Install `ffmpeg` for other formats that need conversion. Without it, WA2DC tries the original audio, which some WhatsApp clients may reject.
 
 ### WhatsApp audio does not play on an older Discord client
 

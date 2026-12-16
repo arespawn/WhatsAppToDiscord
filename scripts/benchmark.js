@@ -64,10 +64,24 @@ try {
 	measure("authRead10", 3000, () =>
 		store.getAuthKeys(Array.from({ length: 10 }, (_, i) => `key-${i}`)),
 	);
-	measure("messageWriteAndPrune", 3000, (i) => {
-		store.setMessageStore(`message-${i % 1000}`, message, expiresAt);
+	// A checkout from before transactional pruning can run the same workload.
+	const write = (key, value) => {
+		if (store.writeAndPruneMessage)
+			return store.writeAndPruneMessage(key, value, expiresAt, 10000);
+		store.setMessageStore(key, value, expiresAt);
 		store.pruneMessageStore(10000);
+	};
+	measure("messageWriteAndPrune", 3000, (i) =>
+		write(`message-${i % 1000}`, message),
+	);
+	const payload = "x".repeat(1024);
+	store.transaction(() => {
+		for (let i = 0; i < 10000; i++)
+			store.setMessageStore(`message-${i}`, payload, expiresAt);
 	});
+	store.pruneMessageStore(10000);
+	let next = 10000;
+	measure("messageAtCapacity", 1000, () => write(`message-${next++}`, payload));
 	results.sqlitePeakRssKiB = process.resourceUsage().maxRSS;
 	store.close();
 	for (const entry of process.argv.includes("--sqlite-only")

@@ -213,16 +213,11 @@ const createMessages = (discord) => {
 				const nMsgType = this.getMessageType(rawMsg.message[msgType]);
 				return [nMsgType, rawMsg.message[msgType].message[nMsgType]];
 			} else if (msgType === "editedMessage") {
-				const nMsgType = this.getMessageType({
-					message:
-						rawMsg.message[msgType].message.protocolMessage.editedMessage,
-				});
-				return [
-					nMsgType,
-					rawMsg.message[msgType].message.protocolMessage.editedMessage[
-						nMsgType
-					],
-				];
+				// Baileys can fold a messages.update directly into a queued upsert.
+				const body = rawMsg.message.editedMessage?.message;
+				const edited = body?.protocolMessage?.editedMessage ?? body;
+				const type = this.getMessageType({ message: edited });
+				return [type, edited?.[type]];
 			}
 			return [msgType, rawMsg.message[msgType]];
 		},

@@ -184,3 +184,84 @@ test("one failed LID lookup does not block the rest after a batch failure", asyn
 		[pn]: { channelId: "2" },
 	});
 });
+
+test("Baileys direct and protocol edits share the original target and malformed edits do not interrupt a batch", async (t) => {
+	const events = {};
+	const stored = t.mock.method(messageStore, "set", () => {});
+	state.settings.oneWay = "bidirectional";
+	state.startTime = 0;
+	registerIncomingMessages({
+		client: state.waClient,
+		onEvent: (name, fn) => {
+			events[name] = fn;
+		},
+	});
+	const results = [];
+	state.dcClient.on("whatsappMessage", (m) =>
+		results.push([m.id, m.isEdit, m.content]),
+	);
+	const edit = (id, message) => ({
+		key: { id, remoteJid: pn, fromMe: false },
+		messageTimestamp: 10,
+		message: { editedMessage: { message } },
+	});
+	const direct = edit("original", {
+		extendedTextMessage: { text: "direct" },
+		protocolMessage: null,
+	});
+	await events["messages.upsert"]({
+		type: "append",
+		messages: [
+			direct,
+			edit("envelope", {
+				protocolMessage: {
+					key: { id: "original" },
+					editedMessage: { conversation: "wrapped" },
+				},
+			}),
+			edit("missing", null),
+			edit("empty", { protocolMessage: {} }),
+			{
+				key: { id: "next", remoteJid: pn },
+				message: { conversation: "after" },
+			},
+		],
+	});
+	assert.deepEqual(results, [
+		["original", true, "direct"],
+		["original", true, "wrapped"],
+		["next", false, "after"],
+	]);
+	assert.equal(
+		await wa.getFile(edit("empty", null), "editedMessage"),
+		undefined,
+	);
+	const { key, ...update } = edit("original", { conversation: "updated" });
+	update.messageTimestamp = 11;
+	state.lastMessages.original = "discord";
+	const before = stored.mock.callCount();
+	await events["messages.update"]([{ key, update }]);
+	assert.deepEqual(results.at(-1), ["original", true, "updated"]);
+	state.settings.Whitelist = ["42@g.us"];
+	await events["messages.update"]([
+		{ key, update: { ...update, messageTimestamp: 12 } },
+	]);
+	state.settings.Whitelist = [];
+	state.settings.oneWay = "to-whatsapp";
+	await events["messages.update"]([
+		{ key, update: { ...update, messageTimestamp: 13 } },
+	]);
+	state.settings.oneWay = "bidirectional";
+	state.lastMessages.reaction = true;
+	await events["messages.update"]([
+		{ key: { ...key, id: "unknown" }, update },
+		{ key: { ...key, id: "reaction" }, update },
+	]);
+	state.sentMessages.add("original");
+	t.after(() => state.sentMessages.delete("original"));
+	await events["messages.update"]([
+		{ key, update: { ...update, messageTimestamp: 14 } },
+	]);
+	assert.equal(stored.mock.callCount(), before);
+	assert.equal(results.length, 4);
+});

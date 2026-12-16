@@ -121,3 +121,7 @@ The built-in prompts use stock female speech generated offline with Chatterbox M
 A message can reuse its resolved channel and sender during one upsert. Check self and participant identity first. Keep quote attribution separate. A reaction only scans alternate mappings on a direct miss. Album deletion still needs every matching ID.
 
 Whitelist checks index each nonempty settings array once and freeze it. Replace the array on edits, including PN/LID migration. Run `node scripts/benchmarkBridge.js` against synthetic contacts and mappings. Pass another installed checkout as the first argument to measure that revision with the same workloads.
+
+Each WhatsApp socket has its own cache of up to 1,024 recently used profile previews. Concurrent readers share a request. Contact changes replace pending previews, and a missing preview can be retried after one minute. Custom avatars always take priority.
+
+Only clients constructed from stored webhook credentials own Discord REST timers. Release these clients when their link is permanently discarded. A command that can restore a link on failure must keep the original client until the save succeeds. Guild webhooks and the shared HTTP agent have separate owners.

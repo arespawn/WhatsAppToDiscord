@@ -207,6 +207,7 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 						profilePic: await utils.whatsapp.getProfilePic(
 							rawMessage,
 							senderJid,
+							client,
 						),
 						channelJid,
 						isGroup: utils.whatsapp.isGroup(rawMessage),
@@ -241,7 +242,11 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					content,
 					quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 					file: await utils.whatsapp.getFile(rawMessage, messageType),
-					profilePic: await utils.whatsapp.getProfilePic(rawMessage, senderJid),
+					profilePic: await utils.whatsapp.getProfilePic(
+						rawMessage,
+						senderJid,
+						client,
+					),
 					channelJid,
 					isGroup: utils.whatsapp.isGroup(rawMessage),
 					isForwarded: utils.whatsapp.isForwarded(

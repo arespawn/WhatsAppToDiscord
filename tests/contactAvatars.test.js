@@ -53,19 +53,16 @@ test("avatars follow the sender in direct/group chats and migrate from LID to PN
 		avatars: state.settings.CustomContactAvatars,
 		contacts: state.contacts,
 		chats: state.chats,
-		cache: utils.whatsapp._profilePicsCache,
 	};
 	t.after(() => {
 		state.waClient = previous.client;
 		state.settings.CustomContactAvatars = previous.avatars;
 		state.contacts = previous.contacts;
 		state.chats = previous.chats;
-		utils.whatsapp._profilePicsCache = previous.cache;
 	});
 	state.contacts = {};
 	state.chats = {};
 	state.settings.CustomContactAvatars = { [lid]: avatar };
-	utils.whatsapp._profilePicsCache = {};
 	let lookups = 0;
 	state.waClient = {
 		user: { id: "0@s.whatsapp.net" },
@@ -114,4 +111,48 @@ test("avatar overrides survive a SQLite close/reopen and reset", async (t) => {
 	await storage.saveSettings();
 	await storage.close();
 	assert.deepEqual((await storage.parseSettings()).CustomContactAvatars, {});
+});
+
+test("avatar bursts share a request, updates win races, and sockets stay independent", async (t) => {
+	const { profilePicture, cachedPicture } = await import(
+		"../src/whatsapp/profilePictures.js"
+	);
+	const old = Promise.withResolvers();
+	const lookup = t.mock.fn(() => old.promise);
+	const client = { profilePictureUrl: lookup };
+	const reads = Array.from({ length: 50 }, () => profilePicture(client, pn));
+	await Promise.resolve();
+	assert.equal(lookup.mock.callCount(), 1);
+	client.profilePictureUrl = async () => "new";
+	assert.equal(await profilePicture(client, pn, { refresh: true }), "new");
+	old.resolve("stale");
+	await Promise.all(reads);
+	assert.equal(cachedPicture(client, pn), "new");
+	assert.equal(
+		await profilePicture({ profilePictureUrl: async () => "other" }, pn),
+		"other",
+	);
+});
+
+test("avatar misses retry after one minute and cold entries leave a busy cache", async (t) => {
+	const { profilePicture, cachedPicture } = await import(
+		"../src/whatsapp/profilePictures.js"
+	);
+	t.mock.timers.enable({ apis: ["Date"], now: 100 });
+	const client = {
+		profilePictureUrl: async () => {
+			throw new Error("offline");
+		},
+	};
+	assert.equal(await profilePicture(client, pn), null);
+	client.profilePictureUrl = async () => "ok";
+	t.mock.timers.tick(59999);
+	assert.equal(await profilePicture(client, pn), null);
+	t.mock.timers.tick(1);
+	assert.equal(await profilePicture(client, pn), "ok");
+	for (let i = 0; i < 1023; i++) await profilePicture(client, String(i));
+	assert.equal(await profilePicture(client, pn), "ok");
+	await profilePicture(client, "another");
+	assert.equal(cachedPicture(client, "0"), undefined);
+	assert.equal(cachedPicture(client, pn), "ok");
 });

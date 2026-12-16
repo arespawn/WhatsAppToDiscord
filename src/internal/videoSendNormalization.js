@@ -92,6 +92,7 @@ export async function normalizeQuickTimeVideo({
 	attachment,
 	content,
 	fetchBuffer,
+	logger,
 	remux = remuxQuickTime,
 }) {
 	if (
@@ -107,19 +108,31 @@ export async function normalizeQuickTimeVideo({
 	});
 	if (attachment.size > MAX_BYTES) return asDocument(content.video);
 	let bytes;
+	let reason = "download";
 	try {
 		bytes = await loadAttachmentBuffer(attachment, {
 			maxBytes: MAX_BYTES,
 			accept: "video/*",
-			fetchBuffer,
+			// Share one media deadline across redirects. Public URL validation
+			// and the byte limit still apply to every response.
+			fetchBuffer: (url, options) =>
+				fetchBuffer(url, {
+					...options,
+					signal: AbortSignal.timeout(60000),
+				}),
 		});
+		reason = "input format";
 		if (bytes?.toString("latin1", 4, 8) === "ftyp") {
+			reason = "converter";
 			const mp4 = await remux(bytes);
+			reason = "output format";
 			if (isAvcMp4(mp4))
 				return { ...content, video: mp4, mimetype: "video/mp4" };
 		}
-	} catch {
-		// Optional tools may be absent. Reuse any bytes already downloaded.
+	} catch (error) {
+		if (error?.message === "Request timeout") reason = "download timeout";
+		if (error?.code === "ENOENT") reason = "converter missing";
 	}
+	logger?.warn?.({ reason }, "Sending QuickTime video as a document.");
 	return asDocument(bytes?.length ? bytes : content.video);
 }

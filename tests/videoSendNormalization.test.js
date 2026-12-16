@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fetchPreviewBuffer } from "../src/internal/preview.js";
 import { normalizeQuickTimeVideo } from "../src/internal/videoSendNormalization.js";
 
 const input = Buffer.from("....ftypqt  ....");
@@ -80,4 +81,50 @@ test("ordinary videos and GIF playback skip conversion, large movies use a docum
 	});
 	assert.equal(big.document, content.video);
 	assert.equal(reads, 0);
+});
+
+test("movie redirects share a media deadline and ordinary previews keep their short timeout", async (t) => {
+	const deadlines = [];
+	const signals = [];
+	t.mock.method(AbortSignal, "timeout", (ms) => {
+		deadlines.push(ms);
+		return new AbortController().signal;
+	});
+	t.mock.method(globalThis, "fetch", async (_url, { signal }) => {
+		signals.push(signal);
+		return signals.length === 1
+			? new Response(null, {
+					status: 302,
+					headers: { location: "https://cdn.discordapp.com/next.mov" },
+				})
+			: new Response(input);
+	});
+	const result = await normalizeQuickTimeVideo({
+		content,
+		attachment,
+		fetchBuffer: fetchPreviewBuffer,
+		remux: async () => null,
+	});
+	assert.deepEqual(result.document, input);
+	await fetchPreviewBuffer(attachment.url);
+	assert.deepEqual(deadlines, [60000, 3000]);
+	assert.equal(signals[0], signals[1]);
+	assert.notEqual(signals[1], signals[2]);
+});
+
+test("video fallback logs a category without attachment URLs or converter errors", async () => {
+	const warnings = [];
+	const result = await normalizeQuickTimeVideo({
+		content,
+		attachment,
+		fetchBuffer,
+		remux: async () => {
+			throw new Error(attachment.url);
+		},
+		logger: { warn: (...args) => warnings.push(args) },
+	});
+	assert.equal(result.document, input);
+	assert.deepEqual(warnings, [
+		[{ reason: "converter" }, "Sending QuickTime video as a document."],
+	]);
 });

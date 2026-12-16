@@ -458,6 +458,7 @@ function registerOutgoingMessages({ client, onEvent }) {
 				if (!doc) continue;
 				if (!newsletterChat && doc.video) {
 					doc = await normalizeQuickTimeVideo({
+						logger: state.logger,
 						attachment: preparedFile,
 						content: doc,
 						fetchBuffer: (...args) => utils.requests.fetchPublicBuffer(...args),

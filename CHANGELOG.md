@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.7.0-beta.5](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.4...v2.7.0-beta.5) (2026-12-18)
+
+
+### Features
+
+* ship media and call support inside the executable ([#409](https://github.com/arespawn/WhatsAppToDiscord/issues/409)) ([@arespawn](https://github.com/arespawn)) ([32dc931](https://github.com/arespawn/WhatsAppToDiscord/commit/32dc931dc4fd649ef711669645751952e30bd834))
+
+
+### Bug Fixes
+
+* **deps:** refresh dependencies and clean up old overrides ([#403](https://github.com/arespawn/WhatsAppToDiscord/issues/403)) ([@arespawn](https://github.com/arespawn)) ([a213329](https://github.com/arespawn/WhatsAppToDiscord/commit/a21332948f33651663a162211e0a8fb641dddf13))
+* **deps:** update canvas, jsdom, tar and undici ([#398](https://github.com/arespawn/WhatsAppToDiscord/issues/398)) ([@dependabot](https://github.com/dependabot)[bot]) ([60cc988](https://github.com/arespawn/WhatsAppToDiscord/commit/60cc988cce55986e81a8b50349c15ceffa6f5a38))
+* **deps:** update Discord and keep uploads working ([#404](https://github.com/arespawn/WhatsAppToDiscord/issues/404)) ([@arespawn](https://github.com/arespawn)) ([3785eb5](https://github.com/arespawn/WhatsAppToDiscord/commit/3785eb56fa1e19317f9f72449e311358df5920f0))
+* **deps:** update release-please-action to 5.0.2 ([#399](https://github.com/arespawn/WhatsAppToDiscord/issues/399)) ([@dependabot](https://github.com/dependabot)[bot]) ([9b4270b](https://github.com/arespawn/WhatsAppToDiscord/commit/9b4270b755018879c2651ab7a8307144d73ac325))
+* **deps:** upgrade Baileys to 7.2.2 and protect incoming call identities ([#400](https://github.com/arespawn/WhatsAppToDiscord/issues/400)) ([@arespawn](https://github.com/arespawn)) ([b4c096a](https://github.com/arespawn/WhatsAppToDiscord/commit/b4c096a498c609ea4dba3c5333d384682e0dd906))
+* **deps:** upgrade Baileys to 7.2.3 and fix newsletter and Status reactions ([#402](https://github.com/arespawn/WhatsAppToDiscord/issues/402)) ([@arespawn](https://github.com/arespawn)) ([8f4d3f8](https://github.com/arespawn/WhatsAppToDiscord/commit/8f4d3f8e79b89dd317d30495054f222f7b5b3c59))
+* handle direct WhatsApp edits without interrupting queued messages ([#416](https://github.com/arespawn/WhatsAppToDiscord/issues/416)) ([@arespawn](https://github.com/arespawn)) ([9736f36](https://github.com/arespawn/WhatsAppToDiscord/commit/9736f36daeaf1fd7f8eceae500674b4da0ad752f))
+* keep Discord stickers visible and preserve the full animation ([#418](https://github.com/arespawn/WhatsAppToDiscord/issues/418)) ([@arespawn](https://github.com/arespawn)) ([a13ed99](https://github.com/arespawn/WhatsAppToDiscord/commit/a13ed99801557cdd36ee50effe1d60a65ecbfb38))
+* mirror verified Discord deletes after a restart ([#419](https://github.com/arespawn/WhatsAppToDiscord/issues/419)) ([@arespawn](https://github.com/arespawn)) ([2820cb1](https://github.com/arespawn/WhatsAppToDiscord/commit/2820cb147a18cbbaf90700c06872811d7b0314ae))
+* repackage Discord QuickTime clips for WhatsApp ([#420](https://github.com/arespawn/WhatsAppToDiscord/issues/420)) ([@arespawn](https://github.com/arespawn)) ([37d9e0d](https://github.com/arespawn/WhatsAppToDiscord/commit/37d9e0dfdc43e941979b0757d0a0e0ba039bc9c1))
+* secure Node 26 builds and upgrade Baileys to 7.2.4 ([@arespawn](https://github.com/arespawn)) ([67f0c1f](https://github.com/arespawn/WhatsAppToDiscord/commit/67f0c1f6bc3f708638c9ec82a37e4d4cf652f523))
+* send native Discord voice notes with WhatsApp Opus metadata ([#417](https://github.com/arespawn/WhatsAppToDiscord/issues/417)) ([@arespawn](https://github.com/arespawn)) ([9b609eb](https://github.com/arespawn/WhatsAppToDiscord/commit/9b609ebc76b82e7dd175b15b7c6367a6cc467b36))
+
+
+### Performance
+
+* commit message writes and pruning together ([#412](https://github.com/arespawn/WhatsAppToDiscord/issues/412)) ([@arespawn](https://github.com/arespawn)) ([452d1dc](https://github.com/arespawn/WhatsAppToDiscord/commit/452d1dc42b08acb79d9df74415021d3a87df4a8a))
+* overlap two album uploads and stream large buffers ([#421](https://github.com/arespawn/WhatsAppToDiscord/issues/421)) ([@arespawn](https://github.com/arespawn)) ([e2e7ceb](https://github.com/arespawn/WhatsAppToDiscord/commit/e2e7cebdd9564bcc1af3bbdce24a2445b1fbd849))
+* pack small runtime files together and trim the standalone build ([#413](https://github.com/arespawn/WhatsAppToDiscord/issues/413)) ([@arespawn](https://github.com/arespawn)) ([257a6aa](https://github.com/arespawn/WhatsAppToDiscord/commit/257a6aa287ac9f6fc90231a02b5c97df0b5c1a94))
+* reuse contact and channel checks during startup ([#414](https://github.com/arespawn/WhatsAppToDiscord/issues/414)) ([@arespawn](https://github.com/arespawn)) ([2556329](https://github.com/arespawn/WhatsAppToDiscord/commit/2556329c242a85ee6a416d137d9335c741804df0))
+* share avatar requests and release unused Discord clients ([#415](https://github.com/arespawn/WhatsAppToDiscord/issues/415)) ([@arespawn](https://github.com/arespawn)) ([1ad2e52](https://github.com/arespawn/WhatsAppToDiscord/commit/1ad2e520999381beec0704d666936baa6b3d9b34))
+* skip redundant contact and message lookups ([#411](https://github.com/arespawn/WhatsAppToDiscord/issues/411)) ([@arespawn](https://github.com/arespawn)) ([4be7247](https://github.com/arespawn/WhatsAppToDiscord/commit/4be72472d706a2d44e0fb4e3288d4525d2f88dcb))
+
+
+### Refactoring
+
+* isolate WhatsApp socket events and media handling ([#408](https://github.com/arespawn/WhatsAppToDiscord/issues/408)) ([@arespawn](https://github.com/arespawn)) ([03b61fb](https://github.com/arespawn/WhatsAppToDiscord/commit/03b61fbc53e8a2af447be37daeede639eb488622))
+* organize Discord commands and bridge events ([#407](https://github.com/arespawn/WhatsAppToDiscord/issues/407)) ([@arespawn](https://github.com/arespawn)) ([40960c0](https://github.com/arespawn/WhatsAppToDiscord/commit/40960c093516346e3cbc4c2601e04fd316330282))
+* split up the shared utilities and updater ([#406](https://github.com/arespawn/WhatsAppToDiscord/issues/406)) ([@arespawn](https://github.com/arespawn)) ([a0f663d](https://github.com/arespawn/WhatsAppToDiscord/commit/a0f663d97648680ce7c39d9d21bc8c35da7db774))
+* tidy up the Baileys compatibility patches ([#405](https://github.com/arespawn/WhatsAppToDiscord/issues/405)) ([@arespawn](https://github.com/arespawn)) ([654b981](https://github.com/arespawn/WhatsAppToDiscord/commit/654b981811034cc82c1233512225b42d2c235fc3))
+
 ## [2.7.0-beta.4](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.3...v2.7.0-beta.4) (2026-12-11)
 
 

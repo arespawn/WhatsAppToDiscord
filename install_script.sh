@@ -188,9 +188,9 @@ install_node_debian() {
 	local key_tmp
 	key_tmp="$(mktemp)"
 	curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "${key_tmp}"
-	run_as_root gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg "${key_tmp}"
-	rm -f "${key_tmp}"
-	run_as_root chmod 0644 /etc/apt/keyrings/nodesource.gpg
+	gpg --batch --dearmor -o "${key_tmp}.gpg" "${key_tmp}"
+	run_as_root install -m 0644 "${key_tmp}.gpg" /etc/apt/keyrings/nodesource.gpg
+	rm -f "${key_tmp}" "${key_tmp}.gpg"
 
 	printf 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_%s.x nodistro main\n' "${NODE_MAJOR_REQUIRED}" |
 		run_as_root tee /etc/apt/sources.list.d/nodesource.list >/dev/null

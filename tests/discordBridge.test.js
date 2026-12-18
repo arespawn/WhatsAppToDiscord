@@ -2332,4 +2332,9 @@ test("concurrent reveals and album replays send once, while a failed delivery ca
 	await deliver({ ...message, id: "flush" });
 	assert.equal(sent[1].files.length, 1);
 	assert.equal(sent.length, 3);
+	// Server IDs are only unique within one newsletter.
+	for (const channelJid of ["1@newsletter", "2@newsletter", "1@newsletter"]) {
+		await deliver({ ...message, channelJid, id: "23" });
+	}
+	assert.equal(sent.length, 5);
 });

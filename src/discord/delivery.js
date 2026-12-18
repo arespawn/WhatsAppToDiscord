@@ -292,10 +292,7 @@ function registerDelivery(
 				messageIdOffset = nextMessageIdOffset;
 				for (const waId of waIdsForChunk) {
 					state.lastMessages[waId] = lastDiscordMessageId;
-					recentlySent.set(
-						deliveryKey(message.channelJid, waId),
-						lastDiscordMessageId,
-					);
+					recentlySent.set(deliveryKey(message.channelJid, waId), true);
 					cacheQuotedWhatsAppMessageLocation({
 						whatsAppMessageId: waId,
 						discordMessageId: lastDiscordMessageId,
@@ -432,9 +429,7 @@ function registerDelivery(
 		const claim =
 			!message.isEdit && id ? deliveryKey(message.channelJid, id) : null;
 		if (claim) {
-			const mapped = recentlySent.get(claim);
-			if (inFlight.has(claim) || (mapped && state.lastMessages[id] === mapped))
-				return;
+			if (inFlight.has(claim) || recentlySent.has(claim)) return;
 			inFlight.add(claim);
 		}
 		let queued = false;

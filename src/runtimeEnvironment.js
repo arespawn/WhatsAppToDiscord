@@ -1,17 +1,18 @@
 import path from "node:path";
+import { packaged } from "./packaging.js";
 
 const ENV_FILE_NAME = ".env";
 
 const resolveRuntimeEnvPath = ({
 	cwd = process.cwd(),
 	execPath = process.execPath,
-	isPackaged = Boolean(process.pkg),
+	isPackaged = packaged,
 } = {}) => path.join(isPackaged ? path.dirname(execPath) : cwd, ENV_FILE_NAME);
 
 const loadRuntimeEnvironment = ({
 	cwd = process.cwd(),
 	execPath = process.execPath,
-	isPackaged = Boolean(process.pkg),
+	isPackaged = packaged,
 	loadEnvFile = process.loadEnvFile,
 } = {}) => {
 	const envFilePath = resolveRuntimeEnvPath({ cwd, execPath, isPackaged });

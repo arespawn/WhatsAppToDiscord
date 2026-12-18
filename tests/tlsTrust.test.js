@@ -172,6 +172,10 @@ test("both executable entry points load trust filtering before runtime dependenc
 			fileURLToPath(new URL(`../src/${entry}`, import.meta.url)),
 			"utf8",
 		);
-		assert.match(source, /^import "\.\/loadTlsTrust\.js";\r?\n/u, entry);
+		assert.match(
+			source,
+			/^import "\.\/requireNode\.js";\r?\nimport "\.\/loadTlsTrust\.js";\r?\n/u,
+			entry,
+		);
 	}
 });

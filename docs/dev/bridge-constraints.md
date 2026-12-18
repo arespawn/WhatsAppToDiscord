@@ -134,3 +134,9 @@ Whitelist checks index each nonempty settings array once and freeze it. Replace 
 Each WhatsApp socket has its own cache of up to 1,024 recently used profile previews. Concurrent readers share a request. Contact changes replace pending previews, and a missing preview can be retried after one minute. Custom avatars always take priority.
 
 Only clients constructed from stored webhook credentials own Discord REST timers. Release these clients when their link is permanently discarded. A command that can restore a link on failure must keep the original client until the save succeeds. Guild webhooks and the shared HTTP agent have separate owners.
+
+## Scheduled messages
+
+Baileys decrypts scheduled messages and emits their ordinary contents in a message upsert. Ignore encrypted placeholders. Apply the same whitelist, direction and sender checks whether the key arrives before or after the message. Pending reveal keys and payloads live in Baileys memory and may be lost on disconnect.
+
+Discord delivery tracks non-edit messages by chat and WhatsApp ID while a send or album is pending. A successful mapping suppresses matching replays for 60 seconds. A failed send without a mapping can retry. Edits continue through the existing edit path.

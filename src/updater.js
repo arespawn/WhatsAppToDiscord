@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { requests } from "./internal/http.js";
+import { packaged } from "./packaging.js";
 import { revertPackagedArtifactsToBackupSync } from "./runnerLogic.js";
 
 import state from "./state.js";
@@ -54,7 +55,7 @@ const movePathWithCrossDeviceFallback = async (from, to) => {
 };
 
 const updater = {
-	isNode: process.argv0.replace(".exe", "").endsWith("node"),
+	isNode: !packaged,
 
 	currentExeName: process.argv0.split(/[/\\]/).pop(),
 

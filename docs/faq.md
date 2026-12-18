@@ -189,8 +189,12 @@ In-app self-update is supported for Linux x64, Linux ARM64, macOS Intel, and Win
 
 ### How do I build a binary?
 
-Install Node.js 24.22.1–24.x or 26.12.1 and newer, run `npm ci`, then `npm run build:bin`. Copy the executable from `build/`. `npm run build:bin:smoke` tests a standalone copy. See [Testing and Release](dev/testing-and-release.md).
+Install Node.js 26.15.1 or later in the 26.x line, run `npm ci`, then `npm run build:bin`. Linux and Windows use Node SEA. Intel Mac builds wait for a patched Node 26 runtime from Yao. Copy the executable from `build/`. `npm run build:bin:smoke` tests a standalone copy. See [Testing and Release](dev/testing-and-release.md).
 
 ### Can callers leave a message?
 
 Yes. Enable [voicemail](configuration.md#voicemail-and-missed-calls) for a Greek and English greeting and a recording in the linked Discord conversation. If the caller hangs up early or you decline, an optional WhatsApp text or voice note can ask them to reply in chat.
+
+## When does a scheduled WhatsApp message appear in Discord?
+
+The bridge forwards it when WhatsApp releases the content and the chat allows forwarding. Keep the bridge connected. A disconnect before the scheduled time can discard the pending message or key. History sync does not recover pending scheduled messages.

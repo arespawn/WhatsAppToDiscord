@@ -2,7 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getRawAsset } from "node:sea";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { sea } from "./packaging.js";
 import { runtimeIssue } from "./runtimeHealth.js";
 import { activateRuntime } from "./runtimeModules.js";
 import { retainRuntime } from "./runtimeRetention.js";
@@ -135,7 +138,9 @@ export function prepareRuntimeCache({
 	source = path.dirname(fileURLToPath(import.meta.url)),
 	version,
 }) {
-	const bytes = fs.readFileSync(path.join(source, "payload.json"));
+	const bytes = sea
+		? Buffer.from(getRawAsset("payload.json"))
+		: fs.readFileSync(path.join(source, "payload.json"));
 	const { files, wa2dc } = JSON.parse(bytes);
 	if (
 		wa2dc.version !== version ||
@@ -159,7 +164,9 @@ export function prepareRuntimeCache({
 	try {
 		const directories = new Set([staging]);
 		for (const [part, items] of Map.groupBy(files, (item) => item.part)) {
-			const block = fs.readFileSync(path.join(source, "payload", String(part)));
+			const block = sea
+				? gunzipSync(getRawAsset(`payload/${part}`))
+				: fs.readFileSync(path.join(source, "payload", String(part)));
 			let end = 0;
 			for (const { file, sha256, offset, size } of items) {
 				const data = block.subarray(offset, offset + size);

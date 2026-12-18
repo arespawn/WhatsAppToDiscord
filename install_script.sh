@@ -5,13 +5,10 @@ IFS=$'\n\t'
 
 REPO_URL="https://github.com/arespawn/WhatsAppToDiscord.git"
 REPO_HINT="arespawn/WhatsAppToDiscord"
-NODE_MAJOR_REQUIRED=24
-NODE_MINOR_REQUIRED=22
+NODE_MAJOR_REQUIRED=26
+NODE_MINOR_REQUIRED=15
 NODE_PATCH_REQUIRED=1
-NODE_MAJOR_NEXT_SUPPORTED=26
-NODE_MINOR_NEXT_SUPPORTED=12
-NODE_PATCH_NEXT_SUPPORTED=1
-NODE_REQUIRED_RANGE="^24.22.1 || >=26.12.1"
+NODE_REQUIRED_RANGE="^26.15.1"
 INSTALL_DIR="WhatsAppToDiscord"
 REPO_REF=""
 START_AFTER_INSTALL=0
@@ -52,7 +49,7 @@ Options:
   --help            Show this help
 
 This script:
-  1) Ensures Node.js ^24.22.1 or >=26.12.1 is installed
+  1) Ensures Node.js ^26.15.1 is installed
   2) Clones or updates the WA2DC repository
   3) Installs dependencies with npm ci
 
@@ -171,15 +168,12 @@ ensure_git() {
 node_version_is_supported() {
 	local version major minor patch
 	version="$(node -p "process.versions.node" 2>/dev/null)" || return 1
+	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
 	IFS=. read -r major minor patch <<<"${version}"
 	((
 		(major == NODE_MAJOR_REQUIRED &&
 			(minor > NODE_MINOR_REQUIRED ||
-				(minor == NODE_MINOR_REQUIRED && patch >= NODE_PATCH_REQUIRED))) ||
-			major > NODE_MAJOR_NEXT_SUPPORTED ||
-			(major == NODE_MAJOR_NEXT_SUPPORTED &&
-				(minor > NODE_MINOR_NEXT_SUPPORTED ||
-					(minor == NODE_MINOR_NEXT_SUPPORTED && patch >= NODE_PATCH_NEXT_SUPPORTED)))
+				(minor == NODE_MINOR_REQUIRED && patch >= NODE_PATCH_REQUIRED)))
 	))
 }
 
@@ -194,9 +188,9 @@ install_node_debian() {
 	local key_tmp
 	key_tmp="$(mktemp)"
 	curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "${key_tmp}"
-	run_as_root gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg "${key_tmp}"
-	rm -f "${key_tmp}"
-	run_as_root chmod 0644 /etc/apt/keyrings/nodesource.gpg
+	gpg --batch --dearmor -o "${key_tmp}.gpg" "${key_tmp}"
+	run_as_root install -m 0644 "${key_tmp}.gpg" /etc/apt/keyrings/nodesource.gpg
+	rm -f "${key_tmp}" "${key_tmp}.gpg"
 
 	printf 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_%s.x nodistro main\n' "${NODE_MAJOR_REQUIRED}" |
 		run_as_root tee /etc/apt/sources.list.d/nodesource.list >/dev/null

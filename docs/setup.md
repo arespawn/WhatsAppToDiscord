@@ -57,7 +57,7 @@ docker compose up -d wa2dc
 
 ### Node.js source
 
-Node.js 24.22.1–24.x or 26.12.1 and newer is required.
+Node.js 26.15.1 or later in the 26.x line is required.
 
 ```bash
 git clone https://github.com/arespawn/WhatsAppToDiscord.git

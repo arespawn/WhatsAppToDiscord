@@ -136,10 +136,10 @@ test("newsletter stanzas preserve retry handles and distinguish URL posts from o
 		"node_modules/baileys/lib/Socket/messages-send.js",
 		"utf8",
 	);
-	const branch = source.slice(
-		source.indexOf("            if (isNewsletter) {"),
-		source.indexOf("            const mediaType = getEncMediaType(message);"),
-	);
+	const start = source.indexOf("            if (isNewsletter) {");
+	const end = source.indexOf("\n            }\n", start);
+	assert.ok(start >= 0 && end > start, "missing newsletter send branch");
+	const branch = `${source.slice(start, end)}\n}`;
 	const imageMessage = { directPath: "/m1/stanza" };
 	registerNewsletterMediaHandle(imageMessage, "stanza-handle");
 	for (const message of [

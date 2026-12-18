@@ -33,6 +33,8 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 		logger: { debug() {}, warn() {} },
 		shouldIgnoreJid: (jid) => jid === "ignored@g.us",
 		transport: {
+			scheduledMessageCache: new Map(),
+			learnUsernames() {},
 			ws,
 			ev: Object.assign(new EventEmitter(), { buffer() {}, flush() {} }),
 			authState: { creds: {}, keys: { get: async () => ({}) } },
@@ -96,6 +98,8 @@ test("unavailable sockets deliver even when a receipt fails and address sender r
 		},
 		shouldIgnoreJid: () => false,
 		transport: {
+			scheduledMessageCache: new Map(),
+			learnUsernames() {},
 			ws,
 			ev,
 			authState: { creds: { me }, keys: { get: async () => ({}) } },

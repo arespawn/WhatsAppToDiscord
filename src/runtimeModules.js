@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { packaged } from "./packaging.js";
 
 let active;
 
@@ -21,7 +22,7 @@ export function activateRuntime(directory) {
 }
 
 export function runtimeRequire() {
-	if (!process.pkg) return createRequire(import.meta.url);
+	if (!packaged) return createRequire(import.meta.url);
 	if (!active) throw new Error("The packaged WA2DC runtime is unavailable");
 	return active;
 }

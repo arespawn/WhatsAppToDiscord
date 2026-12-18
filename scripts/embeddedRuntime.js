@@ -82,7 +82,7 @@ function included(name, file) {
 	);
 }
 
-// pkg compresses every asset independently. Pack small neighbours together,
+// Both packagers compress each asset independently. Pack small neighbours together,
 // leaving large native libraries alone and storing identical bytes only once.
 export function createPayloadWriter(destination) {
 	const assets = path.join(destination, "payload");

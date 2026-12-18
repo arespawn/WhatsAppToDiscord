@@ -34,11 +34,11 @@
 	"repository": "https://github.com/arespawn/WhatsAppToDiscord",
 	"license": "MIT",
 	"engines": {
-		"node": "^24.22.1 || >=26.12.1"
+		"node": "^26.15.1"
 	},
 	"dependencies": {
 		"@discordjs/voice": "0.19.2",
-		"baileys": "7.2.3",
+		"baileys": "7.2.4",
 		"baileys-voip": "0.1.2",
 		"canvas": "^3.2.3",
 		"discord.js": "^14.28.1",

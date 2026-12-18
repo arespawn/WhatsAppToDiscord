@@ -37,6 +37,11 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ^26.15.1
+          check-latest: true
+          package-manager-cache: false
       - name: Create or update release PR
         id: release
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
@@ -95,6 +100,11 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag || needs.release_please.outputs.tag_name }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ^26.15.1
+          check-latest: true
+          package-manager-cache: false
       - name: Validate draft release
         id: release
         env:
@@ -164,7 +174,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.tag }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: ^24.22.1
+          node-version: ^26.15.1
           check-latest: true
           cache: npm
       - run: npm ci
@@ -201,7 +211,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.tag }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: ^24.22.1
+          node-version: ^26.15.1
           check-latest: true
           cache: npm
       - run: npm ci
@@ -233,7 +243,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.tag }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: ^24.22.1
+          node-version: ^26.15.1
           check-latest: true
           cache: npm
       - run: npm ci
@@ -318,7 +328,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: needs.resolve.outputs.channel == 'stable'
         with:
-          node-version: ^24.22.1
+          node-version: ^26.15.1
           check-latest: true
       - name: Thank stable release contributors
         if: needs.resolve.outputs.channel == 'stable'

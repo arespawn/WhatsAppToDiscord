@@ -25,7 +25,7 @@ For reproducible local performance comparisons, run `node scripts/benchmark.js` 
 
 The normal smoke mode skips external transports and exits itself, so it does not exercise signal handling. Process-lifecycle changes also require the focused shutdown tests, which inject stuck ingress, saves, reporters, and spawned/cluster workers to verify ordered persistence, validated supervisor IPC, source-aware duplicate coalescing, deliberate second-signal behavior, actual-child exit tracking, and watchdog `SIGKILL` escalation without using live credentials. Run source and packaged signal smoke with `WA2DC_SMOKE_TEST=1 WA2DC_SMOKE_WAIT_FOR_SIGNAL=1`, wait for the ready message, and send Ctrl-C; both watchdog and worker must exit. Crash-report queue tests verify bounded log-tail reads, private atomic writes, identical-content replacement safety, and failed-delivery recovery from claimed spool files.
 
-The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and packaged smoke tests on Ubuntu x64 and arm64, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Release builds use Node.js 24 and must remain at or above the supported 24.22.1 floor.
+The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and (when supported) packaged smoke tests on Ubuntu x64 and arm64, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Use stable Node.js 26.x from 26.15.1 onward. While Yao lacks a patched Intel binary, CI still checks source and bundles on Intel and reports the packaging block. Release jobs require every executable to pass.
 
 ## Branch and version policy
 
@@ -83,18 +83,18 @@ Keep these checks dependency-free and network-free. External links are verified 
 ## Packaging model
 
 - `npm run bundle` bundles `src/runner.js` to ESM `out.js` for Node smoke checks.
-- `npm run bundle:pkg` bundles the same entry to pkg-safe CJS `out.cjs`; avoid base64 data-URL bootstraps that inflate packaged stacks and startup heap.
+- `npm run bundle:pkg` bundles the same entry to standalone CJS `out.cjs`; avoid base64 data-URL bootstraps that inflate packaged stacks and startup heap.
 - Both bundles minify whitespace and syntax while preserving identifier names. Generated artifacts remain disposable. Packaging rejects numbered copies alongside their original dependencies. Reinstall with `npm ci` in an unsynced checkout if this happens.
-- `@yao-pkg/pkg` is pinned by the build scripts/workflow and packages `out.cjs` with `--no-bytecode`.
+- Linux x64, Linux ARM64 and Windows x64 use the built-in `node --build-sea` with `out.cjs` and compressed payload blocks. Only Intel macOS uses the pinned Yao CLI with `--no-bytecode`. Apple Silicon can build a local SEA for smoke tests and has no signed release target.
 - Build on each native target after `npm ci`. The embedded payload includes the patched Baileys copy, VoIP and Signal WASM, Opus, DAVE, data channels and media libraries. Validate a standalone executable copied out of the checkout with a fresh cache.
 - Signed schema-1 manifests retain the complete four-target map, tag, commit, channel, sizes, SHA-256 digests and signature filenames. The signed `runtimeMode` field selects `embedded`. Unknown modes fail validation.
 - Each `.runtime.tar.gz` contains only a compatibility `runtime/package.json` for older updaters. Sign it as before. New clients fetch and verify only the executable for embedded releases. Absent mode means the legacy pair, with both signatures required. Test manual and watchdog rollback across the migration.
 
-- `process.pkg` is the supported packaged/source runtime distinction.
+- `src/packaging.js` combines `node:sea` detection with the Intel `process.pkg` flag. Keep the four target names unchanged for older signed updaters.
 
 ### Runtime security validation
 
-The build host's Node.js version and pkg's embedded Node.js version are independent. Before publishing a runtime security fix, check the generated executable's actual runtime and certificate behavior; a successful build or `--smoke` run does not establish that pkg fetched a patched runtime. Updating `actions/setup-node` alone does not establish that the embedded executable is patched. Apply the same checks to the final container image.
+SEA uses the build host runtime. Yao downloads a separate runtime. Every native build executes its staged binary with `WA2DC_RUNTIME_VERSION=1` before copying it to the build directory. Before publishing a runtime security fix, check the generated executable's actual runtime and certificate behavior; a successful build or `--smoke` run does not establish that pkg fetched a patched runtime. Updating `actions/setup-node` alone does not establish that the embedded executable is patched. Apply the same checks to the final container image.
 
 If patched packaged artifacts are unavailable, the operator fallback is the documented [source installation conversion](../setup.md#move-a-packaged-installation-to-source) with a verified patched Node.js release and the same stable application tag. Describe this as a deployment workaround; a documentation update does not patch previously published executables or images.
 
@@ -113,11 +113,11 @@ Before publishing changes to the call stack, test the local macOS package. Use t
 
 ## Baileys compatibility
 
-The repository pins `baileys@7.2.3` and `baileys-voip@0.1.2`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository pins `baileys@7.2.4` and `baileys-voip@0.1.2`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
 
-The [7.2.3 release](https://baileys.wiki/release-notes/v7-2-3) uses existing sessions and the stored edge route. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
+The [7.2.4 release](https://baileys.wiki/release-notes/v7-2-4) keeps existing sessions. WA2DC retains its own SQLite auth store. The optional Baileys driver import for `better-sqlite3` stays external to both bundles. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
 
 The 11 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before cache initialization.
 
@@ -154,6 +154,6 @@ The Docker build context is an allowlist of runtime source, package manifests, t
 
 ### Dependency review
 
-The lockfile pins the packaging CLI as a development tool. Use its standard Node 24 target and verify the actual embedded release independently of the build host. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code. Only an explicit local `WA2DC_PKG_PACKAGE` override uses npx.
+The lockfile pins the packaging CLI as a development tool. Intel builds target `node26-macos-x64` only. When updating the CLI, verify its fetched Node patch level and re-enable Intel smoke testing in CI. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code.
 
 Keep the Prism Media Opus peer aligned with the direct OpusScript pin. Its declared optional peer range predates the codec used by the bridge. Test both 16 kHz mono and 48 kHz stereo. The Baileys link preview peer uses the application's parser. Keep the protobuf, ws, lodash, tar-fs and css-what overrides until all relevant parents resolve compatible patched versions. Check with `npm ls --all` and `npm audit`, including development tools.

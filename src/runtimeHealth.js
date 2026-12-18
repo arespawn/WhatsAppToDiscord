@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { loadVoiceRuntime } from "./calls/audio.js";
+import { sea } from "./packaging.js";
 import { localRuntimeRequire } from "./runtimeModules.js";
 
 export const runtimePackages = [
@@ -62,7 +63,7 @@ export function runtimeIssue(dir, version, probe = probeRuntime) {
 function probeRuntime() {
 	const result = spawnSync(process.execPath, [runtimeProbeFlag], {
 		// pkg otherwise treats the first argument as an external JS entrypoint.
-		env: { ...process.env, PKG_EXECPATH: "" },
+		env: sea ? process.env : { ...process.env, PKG_EXECPATH: "" },
 		encoding: "utf8",
 		timeout: 60000,
 		windowsHide: true,

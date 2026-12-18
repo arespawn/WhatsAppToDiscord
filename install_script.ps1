@@ -17,13 +17,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$NodeMajorRequired = 24
-$NodeMinorRequired = 22
+$NodeMajorRequired = 26
+$NodeMinorRequired = 15
 $NodePatchRequired = 1
-$NodeMajorNextSupported = 26
-$NodeMinorNextSupported = 12
-$NodePatchNextSupported = 1
-$NodeRequiredRange = "^24.22.1 || >=26.12.1"
+$NodeRequiredRange = "^26.15.1"
 $RepoHint = "arespawn/WhatsAppToDiscord"
 
 function Write-Log {
@@ -62,7 +59,7 @@ function Invoke-Checked {
 
 function Test-NodeVersionSupported {
 	$version = node -p "process.versions.node" 2>$null
-	if (-not $version) {
+	if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
 		return $false
 	}
 	$parts = $version.Split(".")
@@ -72,11 +69,7 @@ function Test-NodeVersionSupported {
 	return (
 		($major -eq $NodeMajorRequired -and
 			($minor -gt $NodeMinorRequired -or
-				($minor -eq $NodeMinorRequired -and $patch -ge $NodePatchRequired))) -or
-		$major -gt $NodeMajorNextSupported -or
-		($major -eq $NodeMajorNextSupported -and
-			($minor -gt $NodeMinorNextSupported -or
-				($minor -eq $NodeMinorNextSupported -and $patch -ge $NodePatchNextSupported)))
+				($minor -eq $NodeMinorRequired -and $patch -ge $NodePatchRequired)))
 	)
 }
 

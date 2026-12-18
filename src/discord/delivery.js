@@ -1,6 +1,7 @@
 import { getDevice } from "baileys";
 import { getChatTargetChannelId } from "../chatLinks.js";
 import { oneWayAllowsWhatsAppToDiscord } from "../contracts.js";
+import { ExpiringCache } from "../internal/expiringCache.js";
 import { normalizeBridgeMessageId } from "../newsletterBridge.js";
 import state from "../state.js";
 import utils from "../utils.js";
@@ -28,6 +29,11 @@ function registerDelivery(
 	},
 ) {
 	const pendingAlbums = {};
+	// Scheduled reveals are ordinary upserts. Claim each chat/message pair
+	// through album collection and delivery, then ignore immediate replays.
+	const inFlight = new Set();
+	const recentlySent = new ExpiringCache(60_000);
+	const deliveryKey = (jid, id) => JSON.stringify([jid, id]);
 	const allowsWhatsAppToDiscord = () =>
 		oneWayAllowsWhatsAppToDiscord(state.settings.oneWay);
 	const sendWhatsappMessage = async (
@@ -286,6 +292,10 @@ function registerDelivery(
 				messageIdOffset = nextMessageIdOffset;
 				for (const waId of waIdsForChunk) {
 					state.lastMessages[waId] = lastDiscordMessageId;
+					recentlySent.set(
+						deliveryKey(message.channelJid, waId),
+						lastDiscordMessageId,
+					);
 					cacheQuotedWhatsAppMessageLocation({
 						whatsAppMessageId: waId,
 						discordMessageId: lastDiscordMessageId,
@@ -408,6 +418,9 @@ function registerDelivery(
 				{ err },
 				"Failed to forward WhatsApp album to Discord",
 			);
+		} finally {
+			for (const id of album.ids)
+				inFlight.delete(deliveryKey(album.message.channelJid, id));
 		}
 	};
 
@@ -415,13 +428,24 @@ function registerDelivery(
 		if (!allowsWhatsAppToDiscord()) {
 			return;
 		}
+		const id = normalizeBridgeMessageId(message.id);
+		const claim =
+			!message.isEdit && id ? deliveryKey(message.channelJid, id) : null;
+		if (claim) {
+			const mapped = recentlySent.get(claim);
+			if (inFlight.has(claim) || (mapped && state.lastMessages[id] === mapped))
+				return;
+			inFlight.add(claim);
+		}
+		let queued = false;
 		try {
 			const key = `${message.channelJid}:${message.name}`;
 
 			if (message.file && !message.isEdit) {
 				if (pendingAlbums[key]) {
 					pendingAlbums[key].files.push(message.file);
-					pendingAlbums[key].ids.push(message.id);
+					pendingAlbums[key].ids.push(id);
+					queued = true;
 					clearTimeout(pendingAlbums[key].timer);
 					pendingAlbums[key].timer = setTimeout(() => flushAlbum(key), 500);
 					return;
@@ -429,9 +453,10 @@ function registerDelivery(
 				pendingAlbums[key] = {
 					message,
 					files: [message.file],
-					ids: [message.id],
+					ids: [id],
 					timer: setTimeout(() => flushAlbum(key), 500),
 				};
+				queued = true;
 				return;
 			}
 
@@ -445,6 +470,8 @@ function registerDelivery(
 				{ err },
 				"Failed to process incoming WhatsApp message",
 			);
+		} finally {
+			if (!queued && claim) inFlight.delete(claim);
 		}
 	});
 

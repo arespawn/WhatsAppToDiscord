@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { supportsNode } from "../src/requireNode.js";
+import { getReleaseTarget } from "../src/updateManifest.js";
 import { prepareEmbeddedRuntime } from "./embeddedRuntime.js";
+import { assertIntelRuntime, packagerFor } from "./packaging.js";
 import { smokeBinary } from "./smokeBinary.js";
 
 function run(command, args, options = {}) {
@@ -10,107 +14,100 @@ function run(command, args, options = {}) {
 	if (result.error) throw result.error;
 	if (result.status !== 0)
 		throw new Error(
-			`Command failed (${result.status ?? result.signal}) ${command}`,
+			`Build command failed: ${command} (${result.status ?? result.signal})`,
 		);
+	return result.stdout;
 }
 
-const customPkg = process.env.WA2DC_PKG_PACKAGE;
-
-function platformToPkgOs(platform) {
-	if (platform === "win32") return "win";
-	if (platform === "darwin") return "macos";
-	if (platform === "linux") return "linux";
-	return null;
-}
-
-function archToPkgArch(arch) {
-	if (arch === "x64") return "x64";
-	if (arch === "arm64") return "arm64";
-	return null;
-}
-
-function buildOutputPath(pkgOs, pkgArch) {
-	fs.mkdirSync("build", { recursive: true });
-
-	if (pkgOs === "win") {
-		return pkgArch === "x64"
-			? path.join("build", "WA2DC.exe")
-			: path.join("build", `WA2DC-${pkgArch}.exe`);
+function buildSea(staging, output) {
+	const assets = { "payload.json": path.join(staging, "payload.json") };
+	for (const part of fs.readdirSync(path.join(staging, "payload"))) {
+		const file = path.join(staging, "payload", part);
+		fs.writeFileSync(file, gzipSync(fs.readFileSync(file)));
+		assets[`payload/${part}`] = file;
 	}
-
-	if (pkgOs === "linux") {
-		return pkgArch === "x64"
-			? path.join("build", "WA2DC-Linux")
-			: path.join("build", `WA2DC-Linux-${pkgArch}`);
-	}
-
-	if (pkgOs === "macos") {
-		return pkgArch === "x64"
-			? path.join("build", "WA2DC-macOS")
-			: path.join("build", `WA2DC-macOS-${pkgArch}`);
-	}
-
-	throw new Error(`Unsupported pkg OS: ${pkgOs}`);
+	const config = path.join(staging, "sea.json");
+	fs.writeFileSync(
+		config,
+		JSON.stringify({
+			main: path.resolve("out.cjs"),
+			mainFormat: "commonjs",
+			output,
+			assets,
+			disableExperimentalSEAWarning: true,
+			execArgvExtension: "none",
+			useSnapshot: false,
+			useCodeCache: false,
+		}),
+	);
+	run(process.execPath, ["--build-sea", config]);
+	if (process.platform === "darwin")
+		run("codesign", ["--force", "--sign", "-", output]);
 }
 
-const args = new Set(process.argv.slice(2));
-const shouldSmokeTest = args.has("--smoke");
-const nodeMajor = process.env.WA2DC_PKG_NODE_MAJOR || "24";
-const pkgEntrypoint = "out.cjs";
-
-const pkgOs = platformToPkgOs(process.platform);
-const pkgArch = archToPkgArch(process.arch);
-
-if (!pkgOs) throw new Error(`Unsupported platform: ${process.platform}`);
-if (!pkgArch) throw new Error(`Unsupported architecture: ${process.arch}`);
-
-const target = `node${nodeMajor}-${pkgOs}-${pkgArch}`;
-const outputPath = buildOutputPath(pkgOs, pkgArch);
-const resolvedOutputPath = path.resolve(outputPath);
-run(process.execPath, ["scripts/buildPkgBundle.js"]);
-const staging = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-binary-"));
-try {
-	fs.copyFileSync(pkgEntrypoint, path.join(staging, pkgEntrypoint));
-	prepareEmbeddedRuntime(staging);
+function buildIntel(staging, output) {
+	fs.copyFileSync("out.cjs", path.join(staging, "out.cjs"));
 	const manifest = path.join(staging, "package.json");
 	fs.writeFileSync(
 		manifest,
 		JSON.stringify({
 			name: "wa2dc",
-			bin: pkgEntrypoint,
+			bin: "out.cjs",
 			pkg: { assets: ["payload.json", "payload/*"] },
 		}),
 	);
-	const pkgArgs = [
+	run(process.execPath, [
+		"node_modules/@yao-pkg/pkg/lib-es5/bin.js",
 		manifest,
 		"--compress",
 		"GZip",
 		"-t",
-		target,
+		"node26-macos-x64",
 		"--options",
 		"no-warnings",
 		"-o",
-		outputPath,
+		output,
 		"--no-bytecode",
 		"--public",
 		"--public-packages",
 		"*",
-	];
+	]);
+}
 
-	if (customPkg) {
-		run(
-			process.platform === "win32" ? "npx.cmd" : "npx",
-			["-y", customPkg, ...pkgArgs],
-			{ shell: process.platform === "win32" },
-		);
-	} else {
-		run(process.execPath, [
-			"node_modules/@yao-pkg/pkg/lib-es5/bin.js",
-			...pkgArgs,
-		]);
-	}
+const kind = packagerFor(process.platform, process.arch);
+if (kind === "yao") {
+	const { default: patches } = await import(
+		"@yao-pkg/pkg-fetch/patches/patches.json",
+		{ with: { type: "json" } }
+	);
+	assertIntelRuntime(patches);
+}
+const name =
+	getReleaseTarget(process.platform, process.arch)?.executableName ??
+	"WA2DC-macOS-arm64";
+run(process.execPath, ["scripts/buildPkgBundle.js"]);
+const staging = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-binary-"));
+try {
+	const output = path.join(staging, name);
+	prepareEmbeddedRuntime(staging);
+	if (kind === "yao") buildIntel(staging, output);
+	else buildSea(staging, output);
+	const version = run(output, [], {
+		cwd: staging,
+		env: { ...process.env, WA2DC_RUNTIME_VERSION: "1" },
+		stdio: ["ignore", "pipe", "inherit"],
+		encoding: "utf8",
+		timeout: 30000,
+	}).trim();
+	if (
+		!supportsNode(version) ||
+		(kind === "sea" && version !== process.versions.node)
+	)
+		throw new Error(`Unexpected embedded Node.js runtime: ${version}`);
+	console.log(`Verified ${name} with ${kind} and Node.js ${version}`);
+	if (process.argv.includes("--smoke")) await smokeBinary(output);
+	fs.mkdirSync("build", { recursive: true });
+	fs.copyFileSync(output, path.join("build", name));
 } finally {
 	fs.rmSync(staging, { recursive: true, force: true });
 }
-
-if (shouldSmokeTest) await smokeBinary(resolvedOutputPath);

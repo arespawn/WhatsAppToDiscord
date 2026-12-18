@@ -1,3 +1,4 @@
+import "./requireNode.js";
 import "./loadTlsTrust.js";
 import "./loadRuntimeEnvironment.js";
 
@@ -9,6 +10,7 @@ import pino from "pino";
 import pretty from "pino-pretty";
 import packageInfo from "../package.json" with { type: "json" };
 import { resolveLogLevel } from "./logLevel.js";
+import { packaged } from "./packaging.js";
 import {
 	consumeRestartFlagSync,
 	createUpdateValidationState,
@@ -328,7 +330,11 @@ function runSupervisor(packaged) {
 }
 
 async function main() {
-	if (process.pkg && process.argv[2] === runtimeProbeFlag) {
+	if (packaged && process.env.WA2DC_RUNTIME_VERSION === "1") {
+		process.stdout.write(process.versions.node);
+		return;
+	}
+	if (packaged && process.argv[2] === runtimeProbeFlag) {
 		const directory = prepareRuntimeCache({
 			version: `v${packageInfo.version}`,
 		});
@@ -347,7 +353,7 @@ async function main() {
 		return;
 	}
 
-	if (process.pkg) {
+	if (packaged) {
 		runSupervisor(true);
 		return;
 	}

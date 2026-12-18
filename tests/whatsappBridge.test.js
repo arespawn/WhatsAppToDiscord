@@ -4059,3 +4059,33 @@ test("a recovered upsert supersedes its buffered placeholder and still crosses t
 		["received"],
 	);
 });
+
+test("scheduled messages only cross the bridge after Baileys reveals the contents", async (t) => {
+	const { getMessageType } = utils.whatsapp;
+	const harness = await setupWhatsAppHarness({
+		getMessageType,
+		inWhitelist: (raw) => raw.key.remoteJid === "123@lid",
+	});
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const upsert = harness.fakeClient.ev.listeners("messages.upsert")[0];
+	const key = { remoteJid: "123@lid", id: "scheduled", fromMe: false };
+	const notify = (key, message) =>
+		upsert({
+			type: "notify",
+			messages: [{ key, messageTimestamp: 100, message }],
+		});
+	await notify(key, { conditionalRevealMessage: { revealKeyId: "pending" } });
+	assert.equal(harness.forwarded.messages.length, 0);
+	const revealed = { conversation: "due" };
+	await notify(key, revealed);
+	// With an early key Baileys sends just the decrypted message.
+	await notify({ ...key, id: "key-first" }, revealed);
+	await notify({ ...key, remoteJid: "456@lid", id: "filtered" }, revealed);
+	state.sentMessages.add("outgoing");
+	await notify({ ...key, fromMe: true, id: "outgoing" }, revealed);
+	assert.deepEqual(
+		harness.forwarded.messages.map((message) => message.id),
+		["scheduled", "key-first"],
+	);
+});

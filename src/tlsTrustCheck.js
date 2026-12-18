@@ -4,6 +4,7 @@ import {
 	closeDiscordRestAgent,
 	getDiscordRestAgent,
 } from "./clientFactories.js";
+import { packaged } from "./packaging.js";
 
 const CERTIFICATE_ERRORS = new Set([
 	"CERT_REVOKED",
@@ -16,7 +17,8 @@ const TARGETS = [
 	["https://dv-g3b-emudhra.we-have-a-problem.com/", false],
 	["https://dv-g3b-aaa-emudhra.we-have-a-problem.com/", false],
 	["https://discord.com/api/v10/gateway", true],
-	["https://web.whatsapp.com/", true],
+	// The landing page can redirect based on the client. Probe a static HTTPS resource.
+	["https://web.whatsapp.com/robots.txt", true],
 ];
 const TIMEOUT_MS = 8_000;
 
@@ -41,9 +43,7 @@ const discardResponse = (response) => {
 };
 
 const runTlsTrustCheck = async () => {
-	console.log(
-		JSON.stringify({ node: process.version, packaged: Boolean(process.pkg) }),
-	);
+	console.log(JSON.stringify({ node: process.version, packaged: packaged }));
 	const agent = new Agent({ connect: { timeout: TIMEOUT_MS } });
 	const clients = [
 		["https", requestHttps],

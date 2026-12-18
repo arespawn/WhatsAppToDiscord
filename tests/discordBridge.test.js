@@ -2283,3 +2283,53 @@ test("Discord newsletter reactions require a mapped server_id before emitting", 
 		resetClientFactoryOverrides();
 	}
 });
+
+test("concurrent reveals and album replays send once, while a failed delivery can retry", async (t) => {
+	const { registerDelivery } = await import("../src/discord/delivery.js");
+	const client = new EventEmitter();
+	const original = state.lastMessages;
+	const mode = state.settings.oneWay;
+	state.settings.oneWay = "bidirectional";
+	state.lastMessages = {};
+	t.after(() => {
+		state.lastMessages = original;
+		state.settings.oneWay = mode;
+	});
+	registerDelivery(client, {
+		cacheDiscordMessageLocation() {},
+		cacheQuotedWhatsAppMessageLocation() {},
+	});
+	const deliver = client.listeners("whatsappMessage")[0];
+	t.mock.method(utils.discord, "getOrCreateChannel", async () => ({
+		id: "hook",
+	}));
+	const sent = [];
+	let fail = true;
+	t.mock.method(utils.discord, "safeWebhookSend", async (_, args) => {
+		if (fail) {
+			fail = false;
+			throw new Error("offline");
+		}
+		sent.push(args);
+		return { id: `dc-${sent.length}` };
+	});
+	const message = {
+		channelJid: "123@lid",
+		name: "Sender",
+		id: "scheduled",
+		content: "due",
+	};
+	await deliver(message);
+	await Promise.all([deliver(message), deliver(message)]);
+	await deliver(message);
+	assert.equal(sent.length, 1);
+	const photo = {
+		...message,
+		id: "media",
+		file: { attachment: Buffer.from("img"), name: "photo.jpg" },
+	};
+	await Promise.all([deliver(photo), deliver(photo)]);
+	await deliver({ ...message, id: "flush" });
+	assert.equal(sent[1].files.length, 1);
+	assert.equal(sent.length, 3);
+});

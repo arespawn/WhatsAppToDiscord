@@ -82,7 +82,7 @@ Transports and normalization:
 - Static checks: `npm run check`
 - Tests: `npm test`
 - ESM bundle: `npm run bundle`
-- pkg-safe bundle: `npm run bundle:pkg`
+- standalone bundle: `npm run bundle:pkg`
 - Local packaged build: `npm run build:bin`
 - Packaged build and smoke: `npm run build:bin:smoke`
 - Worker smoke: `WA2DC_SMOKE_TEST=1 node src/index.js`
@@ -97,7 +97,7 @@ Lottie rendering reuses its compiled bootstrap but creates a fresh window and an
 
 ## Packaged runtime model
 
-`npm run build:bin` creates a single executable. `scripts/embeddedRuntime.js` follows the installed lockfile graph from the runtime roots, including platform packages, peers and nested versions. It embeds the patched files as compressed, content-addressed pkg assets. No secondary install runs.
+`npm run build:bin` creates a single executable. `scripts/embeddedRuntime.js` follows the installed lockfile graph from the runtime roots, including platform packages, peers and nested versions. It embeds the patched files as compressed, content-addressed blocks. Node SEA exposes them via `node:sea`. Intel Mac executables read them from Yao’s virtual filesystem. No secondary install runs.
 
 Before SQLite or transport startup, `src/runtimeCache.js` checks every cached path, file size and SHA-256 digest against the embedded inventory. It rebuilds a bad tree in a private staging directory on the same volume. `src/runtimeHealth.js` checks versions, native libraries, an Opus round trip and VoIP WASM in a separate process with a mock socket. `src/runtimeModules.js` resolves live modules from the verified tree. Source and Docker builds resolve from the project installation. Smoke mode fails on any probe error. Normal mode warns and keeps unaffected features available.
 

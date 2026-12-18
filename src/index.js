@@ -1,7 +1,7 @@
+import "./requireNode.js";
 import "./loadTlsTrust.js";
 import "./loadRuntimeEnvironment.js";
 
-import nodeCrypto from "node:crypto";
 import fs from "node:fs/promises";
 import pino from "pino";
 import pretty from "pino-pretty";
@@ -20,6 +20,7 @@ import discordHandler from "./discordHandler.js";
 import { cleanupActiveWhatsAppDiscordMediaStaging } from "./internal/whatsappDiscordMediaStaging.js";
 import { removeLegacyMarker } from "./legacyRuntime.js";
 import { resolveLogLevel } from "./logLevel.js";
+import { packaged } from "./packaging.js";
 import { shouldIgnoreProcessError } from "./processErrors.js";
 import {
 	buildProcessExitReportContent,
@@ -42,10 +43,6 @@ import whatsappHandler from "./whatsappHandler.js";
 const isSmokeTest = process.env.WA2DC_SMOKE_TEST === "1";
 const waitForSmokeSignal =
 	isSmokeTest && process.env.WA2DC_SMOKE_WAIT_FOR_SIGNAL === "1";
-
-if (!globalThis.crypto) {
-	globalThis.crypto = nodeCrypto.webcrypto;
-}
 
 const suppressSecretBearingDependencyConsoleLogs = () => {
 	const shouldSuppress = (args) =>
@@ -232,7 +229,7 @@ suppressSecretBearingDependencyConsoleLogs();
 
 	state.logger.info("Starting");
 
-	if (process.pkg) {
+	if (packaged) {
 		try {
 			initializeRuntime(version);
 			try {

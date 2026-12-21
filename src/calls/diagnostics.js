@@ -48,6 +48,7 @@ export function logCall(s, event, transport) {
 		{
 			event,
 			sequence: s.sequence,
+			failure: s.failure,
 			transport,
 			direction: s.offer ? "incoming" : "outgoing",
 			phase: s.phase,

@@ -295,8 +295,20 @@ export class CallBridge {
 		await this.finish(s, s.offer ? "No answer in Discord" : "Cancelled");
 	}
 	reply(s) {
-		if (this.routable(s) && s.offer && config().reply !== "off")
-			safe(sendMissedReply(this.socket, s, config()));
+		if (!s.offer || !this.routable(s) || config().reply === "off") return;
+		if (s.voicemailFailed && !config().receptionist) return;
+		const sending = sendMissedReply(this.socket, s, config());
+		if (!s.voicemailFailed) return safe(sending);
+		safe(
+			sending.then(
+				(sent) =>
+					logCall(
+						s,
+						sent ? "voicemailFallbackSent" : "voicemailFallbackSkipped",
+					),
+				() => logCall(s, "voicemailFallbackFailed"),
+			),
+		);
 	}
 	watchMissed(s) {
 		if (!this.validOffer(s) || config().reply === "off") return;
@@ -431,6 +443,18 @@ export class CallBridge {
 		if (action === "answer") return this.claim(s, member);
 		return "This action is no longer available.";
 	}
+	async voicemailFailed(s, reason) {
+		if (this.current !== s) return;
+		if (!this.routable(s) || !config().receptionist)
+			return this.finish(s, "Voicemail stopped");
+		// Only use our own fixed reasons. Engine errors can contain relay credentials.
+		s.failure = reason;
+		s.voicemailFailed = true;
+		logCall(s, "voicemailFailed");
+		if (!s.pickupStarted) this.watchMissed(s);
+		else this.reply(s);
+		return this.finish(s, `Voicemail unavailable. ${reason}`);
+	}
 	async voicemail(s) {
 		if (
 			!this.valid(s) ||
@@ -444,6 +468,8 @@ export class CallBridge {
 		s.status = "Connecting to voicemail…";
 		s.abort = new AbortController();
 		const { signal } = s.abort;
+		let failure = "Couldn’t prepare the Discord channel";
+		let activation;
 		try {
 			await this.closeRoom(s);
 			await this.display(s);
@@ -460,10 +486,9 @@ export class CallBridge {
 					]) ||
 				state.settings.DiscordFileSizeLimit < 32044
 			) {
-				if (this.current === s) this.watchMissed(s);
-				return this.finish(
+				return this.voicemailFailed(
 					s,
-					"Voicemail unavailable. Check Discord attachment permissions.",
+					"Check Discord attachment permissions and the file size limit.",
 				);
 			}
 			if (
@@ -472,23 +497,54 @@ export class CallBridge {
 				!this.manager?.ringing.has(s.offer.id)
 			)
 				return this.finish(s, "Missed call");
+			failure = "Couldn’t answer the WhatsApp call";
+			s.pickupStarted = true;
+			s.timer = setTimeout(() => {
+				safe(
+					this.voicemailFailed(s, s.failure ?? "WhatsApp call setup timed out"),
+				);
+			}, 30000);
 			const call = await s.offer.accept({ video: false });
-			if (!this.valid(s) || signal.aborted) return call.hangup();
+			clearTimeout(s.timer);
+			if (this.current !== s) return call.hangup();
 			s.call = call;
-			call.on("error", warn);
-			call.once("ended", () => s.abort.abort());
+			if (!this.valid(s) || !config().receptionist)
+				return this.finish(s, "Voicemail stopped");
+			observeCall(s, call);
+			call.once("ended", (_, final) => {
+				if (final?.endReason?.by === "media")
+					s.failure ??= "WhatsApp media connection lost";
+				s.abort.abort();
+			});
+			if (call.state?.status === "ended") {
+				if (s.failure || call.state.endReason?.by === "media")
+					return this.voicemailFailed(
+						s,
+						s.failure ?? "WhatsApp media connection lost",
+					);
+				return this.finish(s, "Call ended");
+			}
+			failure = "WhatsApp audio failed to connect";
+			activation = AbortSignal.timeout(30000);
 			const { voip } = this.media;
 			await voip.entersState(
 				call,
 				voip.CallStatus.Active,
-				AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+				AbortSignal.any([signal, activation]),
 			);
+			activation = null;
+			if (signal.aborted && s.failure)
+				return this.voicemailFailed(s, s.failure);
 			if (signal.aborted || !this.valid(s)) return this.finish(s, "Call ended");
+			failure = "The greeting could not play";
 			s.status = "Playing the voicemail greeting";
 			safe(this.display(s));
 			await this.greet(voip, call, signal);
+			if (signal.aborted && s.failure)
+				return this.voicemailFailed(s, s.failure);
 			if (signal.aborted || !this.valid(s) || !config().receptionist)
 				return this.finish(s, "No message left");
+			failure = "Recording failed";
 			s.status = "Recording voicemail";
 			safe(this.display(s));
 			const file = await recordMessage(
@@ -500,6 +556,7 @@ export class CallBridge {
 			if (!this.valid(s)) return this.finish(s, "Voicemail stopped");
 			await call.hangup().catch(warn);
 			s.call = null;
+			if (!file && s.failure) return this.voicemailFailed(s, s.failure);
 			if (!file) return this.finish(s, "No message left");
 			const payload = {
 				content: "📬 New WhatsApp voicemail",
@@ -515,16 +572,21 @@ export class CallBridge {
 					return this.finish(s, "Voicemail received");
 				} catch {
 					if (i === 1)
-						return this.finish(
+						return this.voicemailFailed(
 							s,
 							"Couldn’t upload voicemail. The recording was discarded.",
 						);
 				}
 			}
 		} catch {
-			await this.finish(
+			if (signal.aborted && !s.failure)
+				return this.finish(s, "No message left");
+			return this.voicemailFailed(
 				s,
-				signal.aborted ? "No message left" : "Voicemail unavailable",
+				s.failure ??
+					(activation?.aborted
+						? "WhatsApp audio connection timed out"
+						: failure),
 			);
 		}
 	}

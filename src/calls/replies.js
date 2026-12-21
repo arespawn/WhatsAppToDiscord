@@ -4,6 +4,9 @@ import sqliteStore from "../persistence/sqliteStore.js";
 import state from "../state.js";
 import { greeting } from "./greetings.js";
 
+const voicemailFallback =
+	"Λυπούμαστε, δεν καταφέραμε να λάβουμε το μήνυμά σας. Μπορείτε να μας στείλετε ένα φωνητικό μήνυμα εδώ στο WhatsApp; Ευχαριστούμε!\n\nSorry, we couldn’t take your message. Could you send us a voice note here on WhatsApp? Thank you!";
+
 export async function sendMissedReply(socket, s, c) {
 	if (!socket?.user?.id || c.reply === "off") return;
 	const now = Date.now();
@@ -17,8 +20,9 @@ export async function sendMissedReply(socket, s, c) {
 			createHash("sha256").update(`${socket.user.id}|${jid}`).digest("hex"),
 		);
 	if (ids.some((id) => entries[id] > now)) return;
-	const payload =
-		c.reply === "text"
+	const payload = s.voicemailFailed
+		? { text: voicemailFallback }
+		: c.reply === "text"
 			? { text: c.text }
 			: {
 					audio: greeting("reply"),
@@ -33,6 +37,7 @@ export async function sendMissedReply(socket, s, c) {
 	setTimeout(() => state.sentMessages.delete(messageId), 300000).unref();
 	try {
 		await socket.sendMessage(s.jid, payload, { messageId });
+		return true;
 	} catch (error) {
 		state.sentMessages.delete(messageId);
 		throw error;

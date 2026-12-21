@@ -160,7 +160,7 @@ Keep `storage/`, your configuration and rollback backups intact. Older releases 
 
 An answered phone can still be waiting for the audio relay. When placing or answering a live call, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
 
-Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
+Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live call or voicemail relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
 
 - **No path selected.** If `answerApplied` is true, `ice` stays at `checking` and `selected` is false, the bridge hasn't found a working network path. A timeout alone cannot identify the cause. Check that the host allows outbound UDP and replies. You normally do not need router port forwarding.
 - **Which path worked?** `remoteCandidates` counts the offered paths. When available, `selectedPath` shows `advertised` for the supplied port or `web` for the alternate port.
@@ -194,6 +194,10 @@ Install Node.js 26.15.1 or later in the 26.x line, run `npm ci`, then `npm run b
 ### Can callers leave a message?
 
 Yes. Enable [voicemail](configuration.md#voicemail-and-missed-calls) for a Greek and English greeting and a recording in the linked Discord conversation. If the caller hangs up early or you decline, an optional WhatsApp text or voice note can ask them to reply in chat.
+
+### Why does the call card say “Voicemail unavailable”?
+
+Read the reason after the alert. For example, a relay timeout means WhatsApp audio could not connect. The bot retries a temporary relay failure once. For a technical failure, check the same call sequence in **WhatsApp call progress** for `voicemailFailed` and its `failure` field. With replies enabled, look for `voicemailFallbackSent`, `voicemailFallbackSkipped` or `voicemailFallbackFailed`. A successful send means WhatsApp accepted the request for a voice note. It does not confirm the caller read it.
 
 ## When does a scheduled WhatsApp message appear in Discord?
 

@@ -35,17 +35,16 @@ export function createRelayDialer(voip, bridge, socket, transport) {
 				},
 			};
 			try {
-				const channel =
-					transport && s.phase !== "voicemail"
-						? await dialTransport(transport, endpoint, callbacks, {
-								timeoutMs: budgets[index],
-								signal: s.abort?.signal,
-								report(event, trace) {
-									if (current() || event === "relaySummary")
-										logCall(s, event, trace);
-								},
-							})
-						: await dial(endpoint, callbacks);
+				const channel = transport
+					? await dialTransport(transport, endpoint, callbacks, {
+							timeoutMs: budgets[index],
+							signal: s.abort?.signal,
+							report(event, trace) {
+								if (current() || event === "relaySummary")
+									logCall(s, event, trace);
+							},
+						})
+					: await dial(endpoint, callbacks);
 				if (!current() || closed) {
 					channel.close?.();
 					throw new Error("Relay channel closed before opening");
@@ -57,7 +56,9 @@ export function createRelayDialer(voip, bridge, socket, transport) {
 				if (!current()) throw error;
 				const message = error?.message ?? "";
 				const connecting =
-					s.phase === "connecting" && s.call?.state?.status !== "ended";
+					(s.phase === "connecting" || s.phase === "voicemail") &&
+					!s.abort?.signal.aborted &&
+					s.call?.state?.status !== "ended";
 				if (
 					connecting &&
 					index === 0 &&
@@ -65,10 +66,17 @@ export function createRelayDialer(voip, bridge, socket, transport) {
 					performance.now() - started < 11000
 				)
 					continue;
-				if (connecting)
-					s.failure = /timed out/i.test(message)
-						? "WhatsApp relay connection timed out"
-						: "WhatsApp relay connection failed";
+				if (connecting) {
+					if (/timed out/i.test(message))
+						s.failure = "WhatsApp relay connection timed out";
+					else if (/relay ICE connection failed/i.test(message))
+						s.failure = "WhatsApp relay ICE connection failed";
+					else if (/relay peer connection failed/i.test(message))
+						s.failure = "WhatsApp relay peer connection failed";
+					else if (/relay (?:data )?channel (?:failed|closed)/i.test(message))
+						s.failure = "WhatsApp relay channel failed";
+					else s.failure = "WhatsApp relay connection failed";
+				}
 				logCall(s, "relayOpenFailed");
 				// Rejecting first makes the engine discard the handle. Never wait
 				// for place/accept inside its own dialer, or block on Discord I/O.

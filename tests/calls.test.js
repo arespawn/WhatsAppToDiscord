@@ -1009,3 +1009,201 @@ test("a relay failure during accept keeps its cause and never reaccepts a consum
 	assert.match(events.at(-1).content, /relay connection timed out/);
 	assert.doesNotMatch(events.at(-1).content, /private-value/);
 });
+
+async function voicemailSetup(t) {
+	await db(t);
+	const ctx = setup(t);
+	const { bridge, manager, offer } = ctx;
+	const logs = [];
+	const previous = state.logger;
+	t.after(() => {
+		state.logger = previous;
+	});
+	state.logger = { info: (entry) => logs.push(entry) };
+	Object.assign(state.settings.Calls, {
+		enabled: false,
+		receptionist: true,
+		reply: "text",
+	});
+	const sent = bridge.socket.sendMessage.mock;
+	t.after(() => {
+		for (const entry of sent.calls)
+			state.sentMessages.delete(entry.arguments[2].messageId);
+	});
+	await bridge.incoming(offer, manager);
+	return { ...ctx, logs, sent, run: () => bridge.expire(bridge.current) };
+}
+
+for (const recover of [true, false]) {
+	test(`voicemail retries the relay without reaccepting and ${recover ? "records after recovery" : "requests one voice note after timeout"}`, async (t) => {
+		const { bridge, manager, offer, call, sent, events, logs, run } =
+			await voicemailSetup(t);
+		const attempts = [];
+		const { voip } = bridge.media;
+		const socket = bridge.socket;
+		await bridge.detach();
+		let open;
+		voip.createCallManager = (_, options) => {
+			open = options.dialRelay;
+			return manager;
+		};
+		voip.createNodeDatachannelDialer =
+			({ timeoutMs }) =>
+			async (_, events) => {
+				attempts.push(timeoutMs);
+				if (recover && attempts.length === 2) return {};
+				events.onClose("private-value");
+				throw new Error("Timed out opening the relay channel private-value");
+			};
+		bridge.attach(socket);
+		await bridge.incoming(offer, manager);
+		offer.accept.mock.mockImplementation(async () => {
+			await open({}, { onClose: assert.fail });
+			return call;
+		});
+		bridge.greet = t.mock.fn(async () => {});
+		call.receiver = {
+			subscribe: () => {
+				const stream = new PassThrough();
+				for (let i = 0; i < 10; i++) stream.write(Buffer.alloc(640, 12));
+				stream.end();
+				return stream;
+			},
+		};
+		await run();
+		assert.deepEqual(attempts, [10000, 8000]);
+		assert.equal(offer.accept.mock.callCount(), 1);
+		assert.equal(bridge.current, null);
+		assert.doesNotMatch(JSON.stringify([events, logs]), /private-value/);
+		assert.equal(bridge.greet.mock.callCount(), Number(recover));
+		if (recover) {
+			assert.match(events.at(-1).content, /Voicemail received/);
+			assert.equal(sent.callCount(), 0);
+		} else {
+			assert.match(events.at(-1).content, /relay connection timed out/i);
+			assert.ok(
+				logs.some(
+					(l) =>
+						l.event === "voicemailFailed" &&
+						/relay connection timed out/i.test(l.failure) &&
+						l.relayAttempt === 2,
+				),
+			);
+			assert.equal(sent.callCount(), 1);
+			const [to, body, options] = sent.calls[0].arguments;
+			assert.equal(to, jid);
+			assert.match(body.text, /φωνητικό μήνυμα/);
+			assert.match(body.text, /voice note/);
+			assert.ok(logs.some((l) => l.event === "voicemailFallbackSent"));
+			assert.ok(state.sentMessages.has(options.messageId));
+			await bridge.incoming(offer, manager);
+			await run();
+			assert.equal(sent.callCount(), 1);
+		}
+	});
+}
+
+test("voicemail distinguishes greeting and recording errors and respects disabled replies", async (t) => {
+	const { bridge, offer, manager, call, events, logs, sent, run } =
+		await voicemailSetup(t);
+	state.settings.Calls.reply = "off";
+	bridge.greet = async () => {
+		throw new Error("private-value");
+	};
+	await run();
+	assert.match(events.at(-1).content, /greeting/i);
+	assert.equal(sent.callCount(), 0);
+	await bridge.incoming(offer, manager);
+	state.settings.Calls.reply = "text";
+	bridge.greet = async () => {};
+	call.receiver = {
+		subscribe: () => {
+			throw new Error("private-value");
+		},
+	};
+	await run();
+	assert.match(events.at(-1).content, /recording/i);
+	assert.equal(sent.callCount(), 1);
+	assert.doesNotMatch(JSON.stringify([events, logs]), /private-value/);
+});
+
+test("voicemail never sends a failure reply for a pickup elsewhere or changed routing", async (t) => {
+	const { bridge, manager, offer, sent, run } = await voicemailSetup(t);
+	offer.accept.mock.mockImplementation(async () => {
+		manager.emit("endedElsewhere", offer.id, "accepted");
+		throw new Error("not ringing");
+	});
+	await run();
+	assert.equal(sent.callCount(), 0);
+	await bridge.incoming(offer, manager);
+	offer.accept.mock.mockImplementation(async () => {
+		state.settings.oneWay = "toDiscord";
+		throw new Error("private-value");
+	});
+	await run();
+	assert.equal(sent.callCount(), 0);
+	assert.equal(bridge.current, null);
+});
+
+test("failed Discord uploads request a voice note once after both attempts", async (t) => {
+	const { bridge, target, call, events, sent, run } = await voicemailSetup(t);
+	bridge.greet = async () => {};
+	const stream = new PassThrough();
+	call.receiver = { subscribe: () => stream };
+	target.send = t.mock.fn(async () => {
+		throw new Error("private-value");
+	});
+	const pending = run();
+	await flush();
+	for (let i = 0; i < 10; i++) stream.write(Buffer.alloc(640, 12));
+	call.emit("ended");
+	await pending;
+	assert.equal(target.send.mock.callCount(), 2);
+	assert.match(events.at(-1).content, /upload voicemail/);
+	assert.equal(sent.callCount(), 1);
+});
+
+test("attachment failures wait for a missed call and suppress replies on pickup elsewhere", async (t) => {
+	const { bridge, manager, offer, target, sent, run } = await voicemailSetup(t);
+	target.guild.members.me.blocked = true;
+	await run();
+	assert.equal(sent.callCount(), 0);
+	manager.emit("endedElsewhere", offer.id, "accepted");
+	assert.equal(sent.callCount(), 0);
+	await bridge.incoming(offer, manager);
+	await run();
+	manager.emit("missed", offer.id, "remote");
+	assert.match(sent.calls[0].arguments[1].text, /voice note/);
+});
+
+test("voicemail accepts only once and disposes a late handle after timeout", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { offer, call, bridge, events, sent, run } = await voicemailSetup(t);
+
+	const handle = Promise.withResolvers();
+	offer.accept.mock.mockImplementation(() => handle.promise);
+	const pending = run();
+	await flush();
+	t.mock.timers.tick(30000);
+	await flush();
+	assert.equal(bridge.current, null);
+	assert.match(events.at(-1).content, /setup timed out/);
+	handle.resolve(call);
+	await pending;
+	assert.equal(call.hangup.mock.callCount(), 1);
+	assert.equal(sent.callCount(), 1);
+});
+
+test("normal hangup and silence never trigger a voicemail failure reply", async (t) => {
+	const { bridge, manager, offer, call, sent, run } = await voicemailSetup(t);
+	bridge.greet = async () => {
+		call.emit("ended");
+		throw new Error("aborted");
+	};
+	await run();
+	await bridge.incoming(offer, manager);
+	bridge.greet = async () => {};
+	call.receiver = { subscribe: () => new PassThrough().end() };
+	await run();
+	assert.equal(sent.callCount(), 0);
+});

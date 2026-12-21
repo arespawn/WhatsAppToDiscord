@@ -616,6 +616,8 @@ Usage: `/voicemail enabled:<true|false>`
 
 Choose how long to ring (5–45 seconds), how much audio to keep (10–180 seconds), the missed-call reply, and the minimum time between replies to one caller (1–1440 minutes).
 
+Both `text` and `voice` also enable a fixed Greek and English text requesting a voice note if voicemail fails. It shares the caller cooldown. Use `off` to disable both kinds of follow-up.
+
 Usage: `/voicemailsettings ring_seconds:[seconds] record_seconds:[seconds] reply:[off|text|voice] cooldown_minutes:[minutes]`
 
 ### `/missedtext`

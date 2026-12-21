@@ -195,6 +195,10 @@ Install Node.js 26.15.1 or later in the 26.x line, run `npm ci`, then `npm run b
 
 Yes. Enable [voicemail](configuration.md#voicemail-and-missed-calls) for a Greek and English greeting and a recording in the linked Discord conversation. If the caller hangs up early or you decline, an optional WhatsApp text or voice note can ask them to reply in chat.
 
+### Why does the call card say “Voicemail unavailable”?
+
+Read the reason after the alert. For example, a relay timeout means WhatsApp audio could not connect. The bot retries a temporary relay failure once. For a technical failure, check the same call sequence in **WhatsApp call progress** for `voicemailFailed` and its `failure` field. With replies enabled, look for `voicemailFallbackSent`, `voicemailFallbackSkipped` or `voicemailFallbackFailed`. A successful send means WhatsApp accepted the request for a voice note. It does not confirm the caller read it.
+
 ## When does a scheduled WhatsApp message appear in Discord?
 
 The bridge forwards it when WhatsApp releases the content and the chat allows forwarding. Keep the bridge connected. A disconnect before the scheduled time can discard the pending message or key. History sync does not recover pending scheduled messages.

@@ -35,17 +35,16 @@ export function createRelayDialer(voip, bridge, socket, transport) {
 				},
 			};
 			try {
-				const channel =
-					transport && s.phase !== "voicemail"
-						? await dialTransport(transport, endpoint, callbacks, {
-								timeoutMs: budgets[index],
-								signal: s.abort?.signal,
-								report(event, trace) {
-									if (current() || event === "relaySummary")
-										logCall(s, event, trace);
-								},
-							})
-						: await dial(endpoint, callbacks);
+				const channel = transport
+					? await dialTransport(transport, endpoint, callbacks, {
+							timeoutMs: budgets[index],
+							signal: s.abort?.signal,
+							report(event, trace) {
+								if (current() || event === "relaySummary")
+									logCall(s, event, trace);
+							},
+						})
+					: await dial(endpoint, callbacks);
 				if (!current() || closed) {
 					channel.close?.();
 					throw new Error("Relay channel closed before opening");

@@ -3,7 +3,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { loadVoiceRuntime } from "../src/calls/audio.js";
+import { createRelayDialer } from "../src/calls/relay.js";
 import { checkRelayOffer, dialTransport } from "../src/calls/relayTransport.js";
+import state from "../src/state.js";
 
 const { transport } = loadVoiceRuntime();
 const endpoint = {
@@ -336,4 +338,50 @@ test("negotiated native relay channel exchanges binary data both ways on loopbac
 	assert.equal(trace.at(-1).selected, true);
 	assert.equal(trace.at(-1).received, 1);
 	assert.equal(trace.at(-1).sent, 1);
+});
+
+test("voicemail traces each relay attempt without logging addresses, passwords or packets", async (t) => {
+	const logs = [];
+	const original = state.logger;
+	state.logger = { info: (entry) => logs.push(entry) };
+	t.after(() => {
+		state.logger = original;
+	});
+	const bridge = {
+		current: {
+			phase: "voicemail",
+			received: Date.now(),
+			offer: {},
+			abort: new AbortController(),
+		},
+		socket: {},
+	};
+	const first = harness(t);
+	const second = harness(t);
+	const peers = [first.peer, second.peer];
+	const open = createRelayDialer(
+		{ createNodeDatachannelDialer: () => assert.fail },
+		bridge,
+		bridge.socket,
+		{ ...transport, createPeer: () => peers.shift() },
+	);
+	const pending = open(endpoint, first.callbacks);
+	first.events.offer("v=0\r\na=setup:actpass\r\n");
+	first.events.ice("checking");
+	first.events.ice("failed");
+	await new Promise((resolve) => setImmediate(resolve));
+	second.events.offer("v=0\r\na=setup:actpass\r\n");
+	second.events.ice("connected");
+	second.events.open();
+	const channel = await pending;
+	channel.close();
+	const summaries = logs.filter((l) => l.event === "relaySummary");
+	assert.deepEqual(
+		summaries.map((l) => [l.relayAttempt, l.transport.ice, l.transport.open]),
+		[
+			[1, "failed", false],
+			[2, "connected", true],
+		],
+	);
+	assert.doesNotMatch(JSON.stringify(logs), /private-|192\.0\.2\.3/);
 });

@@ -62,10 +62,10 @@ const getPairingCodeFailureReply = (err) => {
 		statusCode === DisconnectReason.connectionClosed ||
 		statusCode === DisconnectReason.timedOut
 	) {
-		return "WhatsApp closed the current pairing window before a code could be requested. Wait for the next fresh QR/pairing prompt, then run `/pairwithcode` again.";
+		return "WhatsApp closed the current pairing window before a code could be requested. Wait for the next fresh QR/pairing prompt, then run `/bot pair` again.";
 	}
 	if (statusCode === DisconnectReason.loggedOut) {
-		return "WhatsApp rejected the current saved session while requesting a pairing code. Wait for WA2DC to show a fresh QR/pairing prompt, then run `/pairwithcode` again.";
+		return "WhatsApp rejected the current saved session while requesting a pairing code. Wait for WA2DC to show a fresh QR/pairing prompt, then run `/bot pair` again.";
 	}
 	return null;
 };

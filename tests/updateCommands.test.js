@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-
 import discordJs from "discord.js";
 import {
 	resetClientFactoryOverrides,
@@ -21,6 +20,7 @@ import state from "../src/state.js";
 import storage from "../src/storage.js";
 import utils from "../src/utils.js";
 import initIsolatedStorage from "./helpers/initIsolatedStorage.js";
+import { emptyGuildCommands, slashPath } from "./helpers/slashPath.js";
 
 await initIsolatedStorage(import.meta.url);
 
@@ -51,7 +51,7 @@ const waitFor = async (
 
 const createInteraction = ({
 	channelId,
-	commandName = "checkupdate",
+	commandName = "update check",
 	stringOptions = {},
 	booleanOptions = {},
 	integerOptions = {},
@@ -60,6 +60,7 @@ const createInteraction = ({
 	userOptions = {},
 	deferReplyError = null,
 }) => {
+	const path = slashPath(commandName);
 	const records = {
 		deferReply: [],
 		editReply: [],
@@ -69,8 +70,9 @@ const createInteraction = ({
 	return {
 		channelId,
 		channel: { id: channelId },
-		commandName,
+		commandName: path.commandName,
 		options: {
+			...path.options,
 			getString: (name) => (name in stringOptions ? stringOptions[name] : null),
 			getBoolean: (name) =>
 				name in booleanOptions ? booleanOptions[name] : null,
@@ -147,7 +149,7 @@ test("interaction defer Unknown interaction is logged and does not escape the li
 		};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -161,7 +163,7 @@ test("interaction defer Unknown interaction is logged and does not escape the li
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "checkupdate",
+			commandName: "update check",
 			deferReplyError: Object.assign(new Error("Unknown interaction"), {
 				code: 10062,
 				rawError: { code: 10062 },
@@ -192,7 +194,7 @@ test("interaction defer Unknown interaction is logged and does not escape the li
 	}
 });
 
-test("/checkupdate in control channel refreshes persistent prompt without duplicate full update reply", async () => {
+test("/update check in control channel refreshes persistent prompt without duplicate full update reply", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -218,7 +220,7 @@ test("/checkupdate in control channel refreshes persistent prompt without duplic
 		state.updateInfo = null;
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		const syncCalls = { update: 0, rollback: 0 };
@@ -252,7 +254,7 @@ test("/checkupdate in control channel refreshes persistent prompt without duplic
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "checkupdate",
+			commandName: "update check",
 		});
 		fakeClient.emit("interactionCreate", interaction);
 		await delay(0);
@@ -284,7 +286,7 @@ test("/checkupdate in control channel refreshes persistent prompt without duplic
 	}
 });
 
-test("/checkupdate outside control channel still returns full update details", async () => {
+test("/update check outside control channel still returns full update details", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -310,7 +312,7 @@ test("/checkupdate outside control channel still returns full update details", a
 		state.updateInfo = null;
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.syncUpdatePrompt = async () => {};
@@ -337,7 +339,7 @@ test("/checkupdate outside control channel still returns full update details", a
 
 		const interaction = createInteraction({
 			channelId: "not-control",
-			commandName: "checkupdate",
+			commandName: "update check",
 		});
 		fakeClient.emit("interactionCreate", interaction);
 		await delay(0);
@@ -364,7 +366,7 @@ test("/checkupdate outside control channel still returns full update details", a
 	}
 });
 
-test("/newslettercreate succeeds when create response has null picture metadata", async () => {
+test("/newsletter create succeeds when create response has null picture metadata", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -388,7 +390,7 @@ test("/newslettercreate succeeds when create response has null picture metadata"
 		restoreObject(state.contacts, {});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -456,7 +458,7 @@ test("/newslettercreate succeeds when create response has null picture metadata"
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "newslettercreate",
+			commandName: "newsletter create",
 			stringOptions: {
 				name: "Bridge Test",
 				description: "Bridge test newsletter",
@@ -498,7 +500,7 @@ test("/newslettercreate succeeds when create response has null picture metadata"
 	}
 });
 
-test("/newsletterinviteinfo returns invite link/code from metadata", async () => {
+test("/newsletter invite returns invite link/code from metadata", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -517,7 +519,7 @@ test("/newsletterinviteinfo returns invite link/code from metadata", async () =>
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -543,7 +545,7 @@ test("/newsletterinviteinfo returns invite link/code from metadata", async () =>
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "newsletterinviteinfo",
+			commandName: "newsletter invite",
 			stringOptions: {
 				jid: "120363123456789012@newsletter",
 			},
@@ -593,7 +595,7 @@ test("newsletter commands recover names and subscriber counts from binary metada
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -636,8 +638,11 @@ test("newsletter commands recover names and subscriber counts from binary metada
 		state.dcClient = await discordHandler.start();
 		await delay(0);
 
-		for (const commandName of ["newslettermetadata", "newslettersubscribers"]) {
-			countLookup = commandName === "newslettersubscribers";
+		for (const commandName of [
+			"newsletter metadata",
+			"newsletter subscribers",
+		]) {
+			countLookup = commandName === "newsletter subscribers";
 			const interaction = createInteraction({
 				channelId: "control",
 				commandName,
@@ -668,7 +673,7 @@ test("newsletter commands recover names and subscriber counts from binary metada
 	}
 });
 
-test("/newsletterfollow resolves newsletter JID from invite link when jid is omitted", async () => {
+test("/newsletter follow resolves newsletter JID from invite link when jid is omitted", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -687,7 +692,7 @@ test("/newsletterfollow resolves newsletter JID from invite link when jid is omi
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -713,7 +718,7 @@ test("/newsletterfollow resolves newsletter JID from invite link when jid is omi
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "newsletterfollow",
+			commandName: "newsletter follow",
 			stringOptions: {
 				invite: "https://whatsapp.com/channel/AbCdEfGhIjKlMnOp",
 			},
@@ -744,7 +749,7 @@ test("/newsletterfollow resolves newsletter JID from invite link when jid is omi
 	}
 });
 
-test("/newslettermessagedebug shows mapping, pending send, and ack diagnostics", async () => {
+test("/newsletter debug shows mapping, pending send, and ack diagnostics", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -791,7 +796,7 @@ test("/newslettermessagedebug shows mapping, pending send, and ack diagnostics",
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -807,7 +812,7 @@ test("/newslettermessagedebug shows mapping, pending send, and ack diagnostics",
 
 		const interaction = createInteraction({
 			channelId: "newsletter-room",
-			commandName: "newslettermessagedebug",
+			commandName: "newsletter debug",
 			stringOptions: {
 				messageid: "dc-news-debug-1",
 			},
@@ -842,7 +847,7 @@ test("/newslettermessagedebug shows mapping, pending send, and ack diagnostics",
 	}
 });
 
-test("/poll in a newsletter-linked channel sends interactive payload first", async () => {
+test("/poll create in a newsletter-linked channel sends interactive payload first", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -865,7 +870,7 @@ test("/poll in a newsletter-linked channel sends interactive payload first", asy
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -893,7 +898,7 @@ test("/poll in a newsletter-linked channel sends interactive payload first", asy
 
 		const interaction = createInteraction({
 			channelId: "newsletter-room",
-			commandName: "poll",
+			commandName: "poll create",
 			stringOptions: {
 				question: "Bridge poll?",
 				options: "Yes,No",
@@ -933,7 +938,7 @@ test("/poll in a newsletter-linked channel sends interactive payload first", asy
 	}
 });
 
-test("/poll in a newsletter-linked channel falls back to text when interactive send fails", async () => {
+test("/poll create in a newsletter-linked channel falls back to text when interactive send fails", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -956,7 +961,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive s
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -986,7 +991,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive s
 
 		const interaction = createInteraction({
 			channelId: "newsletter-room",
-			commandName: "poll",
+			commandName: "poll create",
 			stringOptions: {
 				question: "Bridge poll?",
 				options: "Yes,No",
@@ -1022,7 +1027,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive s
 	}
 });
 
-test("/poll in a newsletter-linked channel falls back to text when interactive ack is rejected", async () => {
+test("/poll create in a newsletter-linked channel falls back to text when interactive ack is rejected", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1045,7 +1050,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive a
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1089,7 +1094,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive a
 
 		const interaction = createInteraction({
 			channelId: "newsletter-room",
-			commandName: "poll",
+			commandName: "poll create",
 			stringOptions: {
 				question: "Bridge poll?",
 				options: "Yes,No",
@@ -1130,7 +1135,7 @@ test("/poll in a newsletter-linked channel falls back to text when interactive a
 	}
 });
 
-test("/pairwithcode registers a phone string option", async () => {
+test("/bot pair registers a phone string option", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1149,11 +1154,9 @@ test("/pairwithcode registers a phone string option", async () => {
 
 		let registeredCommands = null;
 		utils.discord.getGuild = async () => ({
-			commands: {
-				set: async (commands) => {
-					registeredCommands = commands;
-				},
-			},
+			commands: emptyGuildCommands(async (commands) => {
+				registeredCommands = commands;
+			}),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1165,9 +1168,9 @@ test("/pairwithcode registers a phone string option", async () => {
 		state.dcClient = await discordHandler.start();
 
 		assert.equal(await waitFor(() => registeredCommands), true);
-		const command = registeredCommands.find(
-			(candidate) => candidate.name === "pairwithcode",
-		);
+		const command = registeredCommands
+			.find((candidate) => candidate.name === "bot")
+			?.options.find(({ name }) => name === "pair");
 		assert.ok(command);
 		assert.deepEqual(command.options, [
 			{
@@ -1190,7 +1193,7 @@ test("/pairwithcode registers a phone string option", async () => {
 	}
 });
 
-test("/pairwithcode accepts E.164 input and sends digits to Baileys", async () => {
+test("/bot pair accepts E.164 input and sends digits to Baileys", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1210,7 +1213,7 @@ test("/pairwithcode accepts E.164 input and sends digits to Baileys", async () =
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1239,7 +1242,7 @@ test("/pairwithcode accepts E.164 input and sends digits to Baileys", async () =
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "pairwithcode",
+			commandName: "bot pair",
 			stringOptions: {
 				phone: "+20 (10) 123-4567",
 			},
@@ -1268,7 +1271,7 @@ test("/pairwithcode accepts E.164 input and sends digits to Baileys", async () =
 	}
 });
 
-test("/pairwithcode reports closed pairing windows without escaping command handling", async () => {
+test("/bot pair reports closed pairing windows without escaping command handling", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1299,7 +1302,7 @@ test("/pairwithcode reports closed pairing windows without escaping command hand
 		};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1339,7 +1342,7 @@ test("/pairwithcode reports closed pairing windows without escaping command hand
 		const interactions = [428, 408, 401].map((statusCode) =>
 			createInteraction({
 				channelId: "control",
-				commandName: "pairwithcode",
+				commandName: "bot pair",
 				stringOptions: {
 					phone: `+1 202 555 0${statusCode}`,
 				},
@@ -1389,7 +1392,7 @@ test("/pairwithcode reports closed pairing windows without escaping command hand
 	}
 });
 
-test("/pairwithcode refuses to request codes after WhatsApp is connected", async () => {
+test("/bot pair refuses to request codes after WhatsApp is connected", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1409,7 +1412,7 @@ test("/pairwithcode refuses to request codes after WhatsApp is connected", async
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1438,7 +1441,7 @@ test("/pairwithcode refuses to request codes after WhatsApp is connected", async
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "pairwithcode",
+			commandName: "bot pair",
 			stringOptions: {
 				phone: "+1 202 555 0123",
 			},
@@ -1469,7 +1472,7 @@ test("/pairwithcode refuses to request codes after WhatsApp is connected", async
 	}
 });
 
-test("/pairwithcode refuses to request codes when auth is already registered", async () => {
+test("/bot pair refuses to request codes when auth is already registered", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1489,7 +1492,7 @@ test("/pairwithcode refuses to request codes when auth is already registered", a
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1521,7 +1524,7 @@ test("/pairwithcode refuses to request codes when auth is already registered", a
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "pairwithcode",
+			commandName: "bot pair",
 			stringOptions: {
 				phone: "+1 202 555 0123",
 			},
@@ -1552,7 +1555,7 @@ test("/pairwithcode refuses to request codes when auth is already registered", a
 	}
 });
 
-test("/pairwithcode on Android schedules a pairing-browser restart", async () => {
+test("/bot pair on Android schedules a pairing-browser restart", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1587,7 +1590,7 @@ test("/pairwithcode on Android schedules a pairing-browser restart", async () =>
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.whatsapp.deleteSession = async () => {
@@ -1622,7 +1625,7 @@ test("/pairwithcode on Android schedules a pairing-browser restart", async () =>
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "pairwithcode",
+			commandName: "bot pair",
 			stringOptions: {
 				phone: "+1 202 555 0123",
 			},
@@ -1674,7 +1677,7 @@ test("/pairwithcode on Android schedules a pairing-browser restart", async () =>
 	}
 });
 
-test("/setwamediaburstsize updates WhatsApp to Discord media burst size", async () => {
+test("/media burst updates WhatsApp to Discord media burst size", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1694,7 +1697,7 @@ test("/setwamediaburstsize updates WhatsApp to Discord media burst size", async 
 		state.settings.WhatsAppDiscordMediaBurstSize = 10;
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1708,7 +1711,7 @@ test("/setwamediaburstsize updates WhatsApp to Discord media burst size", async 
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "setwamediaburstsize",
+			commandName: "media burst",
 			integerOptions: {
 				count: 4,
 			},
@@ -1737,7 +1740,7 @@ test("/setwamediaburstsize updates WhatsApp to Discord media burst size", async 
 	}
 });
 
-test("/waaudiomp3 toggles WhatsApp audio MP3 conversion", async () => {
+test("/media mp3 toggles WhatsApp audio MP3 conversion", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -1757,7 +1760,7 @@ test("/waaudiomp3 toggles WhatsApp audio MP3 conversion", async () => {
 		state.settings.WhatsAppAudioConversionFormat = "original";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -1769,7 +1772,7 @@ test("/waaudiomp3 toggles WhatsApp audio MP3 conversion", async () => {
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "waaudiomp3",
+			commandName: "media mp3",
 			booleanOptions: {
 				enabled: true,
 			},
@@ -1823,7 +1826,7 @@ test("avatar commands persist changes, reject invalid input, and restore state o
 		signalRepository: { lidMapping: { getPNForLID: async () => pn } },
 	};
 	t.mock.method(utils.discord, "getGuild", async () => ({
-		commands: { set: async () => {} },
+		commands: emptyGuildCommands(),
 	}));
 	t.mock.method(utils.discord, "getControlChannel", async () => ({
 		send: async () => {},
@@ -1846,17 +1849,23 @@ test("avatar commands persist changes, reject invalid input, and restore state o
 		);
 		return interaction.records.editReply[0].content;
 	};
-	assert.match(await command("setavatar", "AvatarAlice", avatar), /saved/u);
+	assert.match(
+		await command("contacts avatar set", "AvatarAlice", avatar),
+		/saved/u,
+	);
 	assert.deepEqual((await storage.parseSettings()).CustomContactAvatars, {
 		[pn]: avatar,
 	});
 	assert.match(
-		await command("setavatar", pn, "http://example.com/avatar"),
+		await command("contacts avatar set", pn, "http://example.com/avatar"),
 		/HTTPS/u,
 	);
-	assert.match(await command("setavatar", "123@g.us", avatar), /individual/u);
 	assert.match(
-		await command("setavatar", "unknown-contact", avatar),
+		await command("contacts avatar set", "123@g.us", avatar),
+		/individual/u,
+	);
+	assert.match(
+		await command("contacts avatar set", "unknown-contact", avatar),
 		/individual/u,
 	);
 	assert.deepEqual(state.settings.CustomContactAvatars, { [pn]: avatar });
@@ -1864,11 +1873,15 @@ test("avatar commands persist changes, reject invalid input, and restore state o
 		throw new Error("synthetic disk failure");
 	});
 	assert.match(
-		await command("setavatar", pn, "https://images.example/changed.png"),
+		await command(
+			"contacts avatar set",
+			pn,
+			"https://images.example/changed.png",
+		),
 		/Could not save/u,
 	);
 	assert.deepEqual(state.settings.CustomContactAvatars, { [pn]: avatar });
 	failingSave.mock.restore();
-	assert.match(await command("resetavatar", lid), /removed/u);
+	assert.match(await command("contacts avatar reset", lid), /removed/u);
 	assert.deepEqual((await storage.parseSettings()).CustomContactAvatars, {});
 });

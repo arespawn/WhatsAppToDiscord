@@ -88,7 +88,7 @@ export async function changeGreeting(kind, attachment, reset) {
 		if (kind === "live" ? !pcm : !isVoiceNote(data))
 			return "Use a mono 16 kHz 16-bit PCM WAV for calls or a mono Ogg Opus voice note for replies, up to 90 seconds.";
 		sqliteStore.setAppState(key, (pcm ? wave(pcm) : data).toString("base64"));
-		return "Greeting saved. Check /voicemailpreview before enabling it.";
+		return "Greeting saved. Check /voicemail preview before enabling it.";
 	} catch {
 		return "Couldn’t save this greeting. Check the format and 3 MiB file limit.";
 	}

@@ -341,7 +341,7 @@ const actions = {
 				.getControlChannel()
 				.then((channel) =>
 					channel?.send?.(
-						"WhatsApp browser profile changed in this update, so the saved WhatsApp session was reset. Please scan the new QR code or use `/pairwithcode` to pair again.",
+						"WhatsApp browser profile changed in this update, so the saved WhatsApp session was reset. Please scan the new QR code or use `/bot pair` to pair again.",
 					),
 				)
 				.catch((err) => {

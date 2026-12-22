@@ -14,7 +14,7 @@ const maintenanceCommands = {
 		async execute(ctx) {
 			if (!ctx.isControlChannel) {
 				await ctx.reply(
-					"For safety, `/restart` can only be used in the control channel.",
+					"For safety, `/bot restart` can only be used in the control channel.",
 				);
 				return;
 			}

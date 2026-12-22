@@ -243,14 +243,6 @@ const settingsCommands = {
 			await ctx.reply("Read receipts will be added as ☑️ reactions.");
 		},
 	},
-	help: {
-		description: "Show help link.",
-		async execute(ctx) {
-			await ctx.reply(
-				"See all the available commands at https://arespawn.github.io/WhatsAppToDiscord/#/commands",
-			);
-		},
-	},
 	resync: {
 		description: "Re-sync WhatsApp contacts and groups.",
 		options: [

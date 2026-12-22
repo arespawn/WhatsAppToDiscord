@@ -3,8 +3,47 @@ import { callButton } from "../calls/commands.js";
 import { buildInviteLink } from "../discordPermissions.js";
 import state from "../state.js";
 import utils from "../utils.js";
-import { commandHandlers, slashCommands } from "./commands/registry.js";
+import { extraCommands } from "./commands/extra.js";
+import {
+	commandHandlers,
+	resolveCommand,
+	slashCommands,
+} from "./commands/registry.js";
 import { CommandContext, CommandResponder } from "./responder.js";
+
+// Discord removes overrides on rename/deletion. A restriction on a single old
+// action cannot safely be copied to every action under the new command.
+async function registerGuildCommands(manager, appId, warn) {
+	const current = await manager.fetch();
+	const planned = new Map(
+		slashCommands.map((command) => [command.name, command]),
+	);
+	const unchanged = (command) => {
+		const next = planned.get(command.name);
+		return (
+			!!next &&
+			!command.nsfw &&
+			command.defaultMemberPermissions == null &&
+			command.equals?.(next)
+		);
+	};
+	if (current.size === planned.size && [...current.values()].every(unchanged))
+		return;
+
+	const rules = await manager.permissions.fetch();
+	for (const [id, permissions] of rules) {
+		if (id === appId || !permissions.length) continue;
+		const old = current.get(id);
+		if (!old || !unchanged(old)) {
+			return warn(old ? `/${old.name}` : "an unrecognized command");
+		}
+	}
+	for (const old of current.values()) {
+		if (old.defaultMemberPermissions != null || old.nsfw)
+			return warn(`/${old.name}`);
+	}
+	await manager.set(slashCommands);
+}
 
 function registerInteractions(client, getControlChannel) {
 	let slashRegisterWarned = false;
@@ -15,11 +54,30 @@ function registerInteractions(client, getControlChannel) {
 				state.logger?.error("Failed to load guild while registering commands.");
 				return;
 			}
-			await guild.commands.set(slashCommands);
+			await registerGuildCommands(
+				guild.commands,
+				client.user.id,
+				async (name) => {
+					const warning = `Slash commands were left unchanged because ${name} has custom access restrictions. An administrator must review Server Settings → Integrations and protect the affected actions with app-wide rules before clearing old command overrides and restarting WA2DC.`;
+					state.logger?.warn?.(warning);
+					await getControlChannel()?.send({
+						content: warning,
+						allowedMentions: { parse: [] },
+					});
+				},
+			);
 		} catch (err) {
 			state.logger?.error({ err }, "Failed to register slash commands");
 			const missingAccess =
 				err?.code === 50001 || /Missing Access/i.test(err?.message || "");
+			if (!missingAccess && !slashRegisterWarned) {
+				slashRegisterWarned = true;
+				getControlChannel()
+					?.send(
+						"Could not verify or register slash commands. Check Discord access and the bot logs before restarting.",
+					)
+					.catch(() => {});
+			}
 			if (missingAccess && !slashRegisterWarned) {
 				slashRegisterWarned = true;
 				const link = buildInviteLink(client.user?.id, state.settings.GuildID);
@@ -51,6 +109,7 @@ function registerInteractions(client, getControlChannel) {
 			interaction,
 			channel: interaction.channel,
 		});
+		if (Object.hasOwn(extraCommands, commandName)) responder.ephemeral = true;
 		await responder.defer();
 		const ctx = new CommandContext({ interaction, responder });
 		await executeCommand(commandName, ctx);
@@ -68,12 +127,12 @@ function registerInteractions(client, getControlChannel) {
 		commandName,
 		err,
 	}) => {
+		// Discord REST errors can contain the message body. Log only the API code.
 		const logContext = {
-			err,
+			code: Number(err?.code) || undefined,
 			commandName,
 			interactionId: interaction?.id,
 			channelId: interaction?.channelId,
-			customId: interaction?.customId,
 		};
 		if (isUnknownInteractionError(err)) {
 			state.logger?.warn?.(
@@ -91,11 +150,11 @@ function registerInteractions(client, getControlChannel) {
 		try {
 			await interaction.reply({
 				content: "Command failed. Check logs.",
-				ephemeral: interaction.channelId !== state.settings.ControlChannelID,
+				ephemeral: true,
 			});
 		} catch (replyErr) {
 			state.logger?.warn?.(
-				{ err: replyErr, commandName },
+				{ code: Number(replyErr?.code) || undefined, commandName },
 				"Failed to send interaction error reply",
 			);
 		}
@@ -138,17 +197,16 @@ function registerInteractions(client, getControlChannel) {
 				return;
 			}
 
-			if (!interaction.isCommand?.() && !interaction.isChatInputCommand?.()) {
+			if (!interaction.isChatInputCommand?.()) {
 				return;
 			}
 
-			const commandName = interaction.commandName?.toLowerCase();
+			const commandName = resolveCommand(interaction);
 			await handleInteractionCommand(interaction, commandName);
 		} catch (err) {
 			await handleInteractionCommandFailure({
 				interaction,
-				commandName:
-					interaction.commandName?.toLowerCase() || interaction.customId,
+				commandName: interaction.commandName || "component",
 				err,
 			});
 		}

@@ -15,6 +15,7 @@ import {
 } from "../src/discordPermissions.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
+import { slashPath } from "./helpers/slashPath.js";
 
 const settings = { ControlChannelID: "123" };
 const full = BigInt(DISCORD_BOT_PERMISSIONS);
@@ -191,7 +192,7 @@ test("startup reports missing permissions before repair and keeps inaccessible l
 	assert.deepEqual(state.chats, { private: { channelId: "600" } });
 });
 
-test("/permissions is limited to control-channel admins and rechecks the current grants", async (t) => {
+test("/bot permissions is limited to control-channel admins and rechecks the current grants", async (t) => {
 	const client = new EventEmitter();
 	const { guild } = makeGuild(full & ~P.PinMessages);
 	const old = state.settings;
@@ -207,12 +208,12 @@ test("/permissions is limited to control-channel admins and rechecks the current
 		const i = {
 			channelId,
 			channel: { id: channelId },
-			commandName: "permissions",
+			...slashPath("bot permissions"),
 			guild,
 			guildId: guild.id,
 			memberPermissions: new PermissionsBitField(bits),
 			isButton: () => false,
-			isCommand: () => true,
+			isChatInputCommand: () => true,
 			deferReply: async () => {},
 			editReply: async (payload) => {
 				response = payload.content;

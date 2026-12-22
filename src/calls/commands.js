@@ -61,7 +61,7 @@ export const callCommands = {
 		(c, o) => {
 			c.receptionist = o.getBoolean("enabled");
 			return c.receptionist
-				? "Voicemail is on. Check /voicemailpreview and /callstatus."
+				? "Voicemail is on. Check /voicemail preview and /calls status."
 				: "Voicemail is off. Missed-call replies have their own setting.";
 		},
 	),
@@ -120,7 +120,7 @@ export const callCommands = {
 			if (Boolean(text) === Boolean(reset))
 				return { content: "Provide a message or choose reset." };
 			c.text = reset ? defaultMissedText : text;
-			return "Text saved. Use /voicemailsettings reply:text to send it.";
+			return "Text saved. Use /voicemail settings reply:text to send it.";
 		},
 	),
 	voicemailpreview: admin(
@@ -191,12 +191,12 @@ export const callCommands = {
 			const missing = missingServerPermissions(i.guild, voicePermissions);
 			if (missing)
 				return {
-					content: `${missing}\nRun /calls enabled:true again after granting access.`,
+					content: `${missing}\nRun /calls enable enabled:true again after granting access.`,
 				};
 		}
 		c.enabled = enabled;
 		return c.enabled
-			? "Voice calls enabled. Check /callstatus for permissions and access."
+			? "Voice calls enabled. Check /calls status for permissions and access."
 			: "Voice calls disabled.";
 	}),
 	callaccess: admin(
@@ -247,7 +247,7 @@ export const callCommands = {
 			)
 				return {
 					content:
-						"Choose one person or one role. Use /callaccess for everyone.",
+						"Choose one person or one role. Use /calls access for everyone.",
 				};
 			const field = user ? "users" : "roles",
 				id = user?.id ?? role.id;
@@ -302,6 +302,6 @@ export async function callButton(i) {
 	try {
 		await i.editReply(await calls.action(i, action, token));
 	} catch {
-		await i.editReply("Call control failed. Check /callstatus.");
+		await i.editReply("Call control failed. Check /calls status.");
 	}
 }

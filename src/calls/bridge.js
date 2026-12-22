@@ -368,7 +368,7 @@ export class CallBridge {
 		if (!permitted() || !config().enabled || !this.socket)
 			return "Calling is off or WhatsApp is disconnected.";
 		if (!this.manager)
-			return "The call engine is unavailable. Check /callstatus in the control channel.";
+			return "The call engine is unavailable. Check /calls status in the control channel.";
 		if (
 			candidates.length !== 1 ||
 			!allowed(jid) ||
@@ -639,7 +639,7 @@ export class CallBridge {
 			return await moveOrLink(room, member);
 		} catch {
 			if (s.claim === claim) await this.unavailable(s);
-			return "Couldn’t prepare a private voice channel. Check /callstatus.";
+			return "Couldn’t prepare a private voice channel. Check /calls status.";
 		}
 	}
 	async unavailable(s) {

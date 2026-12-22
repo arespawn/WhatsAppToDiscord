@@ -90,7 +90,7 @@ To move an existing packaged installation to source while preserving its session
 4. Keep the service's original working directory, runtime account, environment, and restrictive permissions. Change its startup command to `/path/to/node /path/to/source/src/runner.js`, using absolute paths. Source mode reads `.env` and persistent state from the working directory.
 5. Start the service and check that both transports reconnect without fresh pairing, that stored mappings remain present, and that the process stays healthy. Keep the previous executable and any legacy `runtime/` together for recovery.
 
-Source installations use source updates; packaged `/update` and `/rollback` are no longer available. Return to packaged deployment only with an executable containing a patched embedded runtime.
+Source installations use source updates; packaged `/update apply` and `/update rollback` are no longer available. Return to packaged deployment only with an executable containing a patched embedded runtime.
 
 ## 3. Start WA2DC and invite the bot
 
@@ -102,7 +102,7 @@ Source installations use source updates; packaged `/update` and `/rollback` are 
 
 The invite requests access for all bridge features, including optional calls. It includes Manage Roles for private voice rooms, Move Members for automatic moves, and group mentions for real WhatsApp group mentions and configured role notifications. It does not request Administrator. Calling and voicemail stay off until you enable them.
 
-On startup WA2DC checks the bot role and access to the control channel, linked text channels, and forum hosts. For existing installs, check the control channel or `logs.txt` for missing permissions. An admin can grant them to the bot role or open the suggested invite for the same server. Review channel and category overrides separately. Run `/permissions` in the control channel to verify access.
+On startup WA2DC checks the bot role and access to the control channel, linked text channels, and forum hosts. For existing installs, check the control channel or `logs.txt` for missing permissions. An admin can grant them to the bot role or open the suggested invite for the same server. Review channel and category overrides separately. Run `/bot permissions` in the control channel to verify access.
 
 If slash commands do not appear, use the newly generated authorization URL to re-invite the bot with both required scopes.
 
@@ -110,9 +110,9 @@ If slash commands do not appear, use the newly generated authorization URL to re
 
 WA2DC posts a WhatsApp QR code in `#control-room`. On your phone, open WhatsApp's linked-device screen and scan it. WhatsApp's [linked-device help](https://faq.whatsapp.com/539218963354346/) explains the phone-side steps.
 
-If QR pairing is unavailable, run `/pairwithcode phone:<E.164 phone number>` while a fresh pairing prompt is active. Pairing codes may trigger a browser-profile restart and are less reliable than QR scanning; see [WhatsApp pairing and sessions](faq.md#whatsapp-pairing-and-sessions).
+If QR pairing is unavailable, run `/bot pair phone:<E.164 phone number>` while a fresh pairing prompt is active. Pairing codes may trigger a browser-profile restart and are less reliable than QR scanning; see [WhatsApp pairing and sessions](faq.md#whatsapp-pairing-and-sessions).
 
-After pairing, use `/start`, `/link`, or `/defaultchat` to create and manage bridged targets.
+After pairing, use `/chat start`, `/chat link`, or `/chat default` to create and manage bridged targets.
 
 ## 5. Protect and back up the install
 
@@ -204,4 +204,4 @@ Continue with [Configuration](configuration.md) and the [Slash Command Reference
 
 ## Optional calling beta
 
-Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. For packaged installs, check that `/callstatus` shows **Call engine loaded** once WhatsApp connects and calling is enabled.
+Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. For packaged installs, check that `/calls status` shows **Call engine loaded** once WhatsApp connects and calling is enabled.

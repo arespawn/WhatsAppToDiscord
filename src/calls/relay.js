@@ -1,3 +1,6 @@
+import { isIP } from "node:net";
+import state from "../state.js";
+import { isWhatsAppBrowserProfile } from "../whatsapp/browserProfile.js";
 import { logCall } from "./diagnostics.js";
 import { dialTransport } from "./relayTransport.js";
 
@@ -5,17 +8,25 @@ import { dialTransport } from "./relayTransport.js";
 // while the outgoing call still owns its entry in the engine's registry.
 const budgets = [10000, 8000];
 const retryable =
-	/timed out opening|relay (?:ICE |peer )?connection failed|relay (?:data )?channel (?:failed|closed)/i;
+	/timed out opening|could not negotiate the relay connection|relay (?:ICE |peer )?connection failed|relay (?:data )?channel (?:failed|closed)/i;
 
 export function createRelayDialer(voip, bridge, socket, transport) {
-	if (!voip.createNodeDatachannelDialer) return undefined;
-	const attempts = budgets.map((timeoutMs) =>
-		voip.createNodeDatachannelDialer({ timeoutMs }),
+	// Android logins get relays without the WebRTC authentication token.
+	const udp = isWhatsAppBrowserProfile(
+		state.waConnection?.browserProfile,
+		"android",
 	);
+	const factory = udp ? voip.createUdpDialer : voip.createNodeDatachannelDialer;
+	if (!factory) {
+		if (udp) throw new Error("Android calls require UDP relay support");
+		return undefined;
+	}
+	const attempts = budgets.map((timeoutMs) => factory({ timeoutMs }));
 	return async (endpoint, events) => {
 		const s = bridge.current;
 		const current = () => s && bridge.current === s && bridge.socket === socket;
-		if (!current()) throw new Error("Relay session expired");
+		if (!current() || s.abort?.signal.aborted)
+			throw new Error("Relay session expired");
 		const started = performance.now();
 		for (const [index, dial] of attempts.entries()) {
 			s.relayAttempt = index + 1;
@@ -24,30 +35,49 @@ export function createRelayDialer(voip, bridge, socket, transport) {
 			// channel's events or the first failure closes the engine's packet queue.
 			let open = false;
 			let closed = false;
+			let cancel;
+			let received = 0;
 			const callbacks = {
 				onPacket(packet) {
-					if (open && !closed && current()) events.onPacket(packet);
+					if (open && !closed && current()) {
+						received++;
+						events.onPacket(packet);
+					}
 				},
 				onClose(reason) {
 					if (closed) return;
 					closed = true;
-					if (open) events.onClose(reason);
+					if (cancel) s.abort?.signal.removeEventListener("abort", cancel);
+					if (udp)
+						logCall(s, "relaySummary", {
+							family: isIP(endpoint.ip),
+							selectedPath: "udp",
+							open,
+							received,
+						});
+					if (open)
+						events.onClose(udp && reason ? "Relay socket closed" : reason);
 				},
 			};
 			try {
-				const channel = transport
-					? await dialTransport(transport, endpoint, callbacks, {
-							timeoutMs: budgets[index],
-							signal: s.abort?.signal,
-							report(event, trace) {
-								if (current() || event === "relaySummary")
-									logCall(s, event, trace);
-							},
-						})
-					: await dial(endpoint, callbacks);
-				if (!current() || closed) {
+				const channel =
+					!udp && transport
+						? await dialTransport(transport, endpoint, callbacks, {
+								timeoutMs: budgets[index],
+								signal: s.abort?.signal,
+								report(event, trace) {
+									if (current() || event === "relaySummary")
+										logCall(s, event, trace);
+								},
+							})
+						: await dial(endpoint, callbacks);
+				if (!current() || closed || s.abort?.signal.aborted) {
 					channel.close?.();
 					throw new Error("Relay channel closed before opening");
+				}
+				if (udp) {
+					cancel = () => channel.close();
+					s.abort?.signal.addEventListener("abort", cancel, { once: true });
 				}
 				open = true;
 				logCall(s, "relayOpened");

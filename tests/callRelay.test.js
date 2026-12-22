@@ -385,3 +385,47 @@ test("voicemail traces each relay attempt without logging addresses, passwords o
 	);
 	assert.doesNotMatch(JSON.stringify(logs), /private-|192\.0\.2\.3/);
 });
+
+test("Android sessions use the UDP relay for voicemail and calls, closing on abort", {
+	timeout: 5000,
+}, async (t) => {
+	const { createSocket } = await import("node:dgram");
+	const { once } = await import("node:events");
+	const { Browsers } = await import("baileys");
+	const before = state.waConnection;
+	state.waConnection = { browserProfile: Browsers.android("13") };
+	t.after(() => {
+		state.waConnection = before;
+	});
+	const peer = createSocket("udp4");
+	t.after(() => peer.close());
+	peer.bind(0, "127.0.0.1");
+	await once(peer, "listening");
+	peer.on("message", (data, addr) => peer.send(data, addr.port, addr.address));
+	const { voip } = loadVoiceRuntime();
+	for (const phase of ["voicemail", "connecting"]) {
+		const current = { phase, abort: new AbortController() };
+		const bridge = { current, socket: {} };
+		const dial = createRelayDialer(
+			{
+				...voip,
+				createNodeDatachannelDialer: () => assert.fail("wrong transport"),
+			},
+			bridge,
+			bridge.socket,
+			transport,
+		);
+		const packet = Promise.withResolvers();
+		const onClose = t.mock.fn();
+		const channel = await dial(
+			{ ip: "127.0.0.1", port: peer.address().port },
+			{ onPacket: packet.resolve, onClose },
+		);
+		t.after(() => channel.close());
+		channel.send(new Uint8Array([5, 6, 7]));
+		assert.deepEqual([...(await packet.promise)], [5, 6, 7]);
+		current.abort.abort();
+		assert.equal(onClose.mock.callCount(), 1);
+		await assert.rejects(dial(endpoint, { onClose }), /expired/);
+	}
+});

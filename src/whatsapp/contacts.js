@@ -1,6 +1,9 @@
+import { getChatTargetChannelId } from "../chatLinks.js";
+import { directUser, localAlias } from "../internal/directUser.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { cacheGroupMetadata } from "./groups.js";
+import { allowsWhatsAppToDiscord } from "./routing.js";
 
 const migrateLegacyChats = async (client) => {
 	const store = client.signalRepository?.lidMapping;
@@ -44,13 +47,66 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 		"chats.upsert",
 		"chats.update",
 		"contacts.upsert",
-		"contacts.update",
 		"groups.upsert",
 		"groups.update",
 	].forEach((eventName) => {
 		onEvent(eventName, contactUpdater);
 	});
 
+	// Only a contacts.update with both fields explicitly cleared means removal.
+	onEvent("contacts.update", async (contacts = []) => {
+		for (const contact of contacts) {
+			const id = directUser(contact?.id);
+			if (
+				!id ||
+				!Object.hasOwn(contact, "name") ||
+				!Object.hasOwn(contact, "notify") ||
+				contact.name !== undefined ||
+				contact.notify !== undefined
+			) {
+				contactUpdater([contact]);
+				continue;
+			}
+			const previous = state.contacts[id];
+			delete state.contacts[id];
+			const alias = await localAlias(client, id);
+			// A rename may have arrived while resolving the local PN/LID mapping.
+			if (
+				alias &&
+				state.waClient === client &&
+				!state.contacts[id] &&
+				(!previous || previous === state.contacts[alias])
+			)
+				delete state.contacts[alias];
+		}
+	});
+	const suspensions = new Map();
+	function notifySuspension({ id, suspended }) {
+		if (
+			typeof suspended !== "boolean" ||
+			!id.endsWith("@g.us") ||
+			state.waClient !== client ||
+			!getChatTargetChannelId(state.chats[id])
+		)
+			return;
+		if (suspensions.get(id) === suspended) return;
+		suspensions.set(id, suspended);
+		if (
+			!state.settings.GroupSuspensionAlerts ||
+			!allowsWhatsAppToDiscord() ||
+			!utils.whatsapp.inWhitelist({ chatId: id })
+		)
+			return;
+		state.dcClient?.emit("whatsappMessage", {
+			id: null,
+			name: "WA2DC",
+			channelJid: id,
+			isGroup: true,
+			content: suspended
+				? "WhatsApp suspended this group."
+				: "WhatsApp restored this group.",
+		});
+	}
 	onEvent("groups.upsert", async (groups) => {
 		const list = Array.isArray(groups) ? groups : [groups];
 		for (const group of list) {
@@ -63,6 +119,7 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 		const list = Array.isArray(updates) ? updates : [updates];
 		for (const update of list) {
 			if (!update?.id) continue;
+			notifySuspension(update);
 			if (update.subject) {
 				cacheGroupMetadata({ id: update.id, subject: update.subject }, client);
 			}

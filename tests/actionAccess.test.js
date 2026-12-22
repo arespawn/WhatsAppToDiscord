@@ -104,3 +104,102 @@ test("reserve the echo ID before sending and release failed attempts", async (t)
 	await assert.rejects(sendAction(jid, { text: "Hello" }), /offline/);
 	assert.equal(state.sentMessages.size, 0);
 });
+
+import { moderationCommands as actions } from "../src/discord/commands/moderation.js";
+import storage from "../src/storage.js";
+
+function context(i, values = {}) {
+	const replies = [];
+	return {
+		interaction: i,
+		replies,
+		reply: async (text) => {
+			replies.push(text);
+		},
+		replyPartitioned: async (text) => {
+			replies.push(text);
+		},
+		getBooleanOption: (n) => values[n],
+		getStringOption: (n) => values[n],
+		getRoleOption: (n) => values[n],
+		isControlChannel: i.channelId === state.settings.ControlChannelID,
+	};
+}
+test("a private admin report lists counts but never reporter IDs and checks WhatsApp admin rights", async (t) => {
+	t.mock.method(messageStore, "get", () => ({
+		key: { id: "M", remoteJid: jid, fromMe: false },
+		message: { conversation: "hello" },
+	}));
+	const i = setup();
+	const ctx = context(i);
+	const fetch = t.mock.fn(async () => [
+		{
+			messageId: "M",
+			reporters: [{ jid: "private@s.whatsapp.net", timestamp: 1700000000 }],
+		},
+	]);
+	state.waClient.groupFetchAdminReports = fetch;
+	let admin = null;
+	state.waClient.groupMetadata = async () => ({
+		id: jid,
+		participants: [{ id: "123:4@s.whatsapp.net", admin }],
+	});
+	await actions["group reports"].execute(ctx);
+	i.memberPermissions.add("Administrator");
+	await actions["group reports"].execute(ctx);
+	assert.equal(fetch.mock.callCount(), 0);
+	admin = "admin";
+	await actions["group reports"].execute(ctx);
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.match(ctx.replies.at(-1), /1 report/);
+	assert.ok(ctx.replies.at(-1).includes(messageId));
+	assert.doesNotMatch(ctx.replies.at(-1), /private|whatsapp.net/);
+});
+test("keeping or reporting requires confirmation, unkeep cannot revoke our message", async (t) => {
+	const i = setup();
+	const row = {
+		key: { remoteJid: jid, id: "M", fromMe: false },
+		message: {
+			extendedTextMessage: { text: "test", contextInfo: { expiration: 600 } },
+		},
+	};
+	t.mock.method(messageStore, "get", () => row);
+	t.mock.method(messageStore, "set", () => {});
+	const send = t.mock.fn(async () => ({ key: { id: "sent" } }));
+	const report = t.mock.fn(async () => {});
+	state.waClient.sendMessage = send;
+	state.waClient.groupReportMessageToAdmins = report;
+	state.waClient.groupMetadata = async () => ({
+		id: jid,
+		allowAdminReports: true,
+	});
+	for (const name of ["message keep", "group report"])
+		await actions[name].execute(
+			context(i, { message: messageId, confirm: false }),
+		);
+	assert.equal(report.mock.callCount() + send.mock.callCount(), 0);
+	const ctx = context(i, { message: messageId, confirm: true });
+	await actions["group report"].execute(ctx);
+	assert.deepEqual(report.mock.calls[0].arguments, [jid, "M"]);
+	await actions["message keep"].execute(ctx);
+	assert.deepEqual(send.mock.calls[0].arguments[1], { keep: row.key });
+	row.key.fromMe = true;
+	await actions["message unkeep"].execute(ctx);
+	assert.equal(send.mock.callCount(), 1);
+});
+test("only control channel admins can set an operator role, group alerts leave Status alone", async (t) => {
+	const i = setup();
+	state.settings.ControlChannelID = channelId;
+	t.mock.method(storage, "saveSettings", async () => {});
+	state.settings.ActionOperatorRole = null;
+	const ctx = context(i, { role: { id: role }, action: "set", enabled: false });
+	await actions["bot operator"].execute(ctx);
+	assert.equal(state.settings.ActionOperatorRole, null);
+	i.memberPermissions.add("Administrator");
+	await actions["bot operator"].execute(ctx);
+	assert.equal(state.settings.ActionOperatorRole, role);
+	await actions["group alerts"].execute(ctx);
+	assert.equal(state.settings.GroupSuspensionAlerts, false);
+	assert.equal(state.settings.MirrorWAStatuses, true);
+	assert.equal(state.settings.ChangeNotifications, false);
+});

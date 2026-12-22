@@ -66,7 +66,7 @@ Before enabling the workflow in GitHub:
 2. Create the protected `release-signing` environment and store the existing RSA private key as its `SIGN_KEY` secret. Restrict environment deployment to `main` and `next`; require maintainer approval if the repository's threat model needs it.
 3. Merge the automation to `main`, create `next` from that exact commit, and protect both branches. Require `CI` checks, one or more reviews, resolved conversations, and block ordinary direct pushes. Allow the installed release App only where automation needs it.
 4. Enable squash merge for normal work into `next` and merge commits for the `next` to `main` promotion PR. Configure merge-commit titles from the pull-request title and merge-commit messages from the pull-request body so the validated stable `Release-As` footer reaches Release Please. Disable automatic head-branch deletion: `next` is the long-lived promotion head, and deleting it can retarget its open pull requests to `main` before the post-release job runs.
-5. Publish and exercise `v2.5.0-beta.1`, including `/update` and rollback on each packaged target. Promote only after those checks pass.
+5. Publish and exercise `v2.5.0-beta.1`, including `/update apply` and rollback on each packaged target. Promote only after those checks pass.
 
 ## Documentation checks
 
@@ -113,11 +113,11 @@ Before publishing changes to the call stack, test the local macOS package. Use t
 
 ## Baileys compatibility
 
-The repository pins `baileys@7.2.4` and `baileys-voip@0.1.2`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository pins `baileys@7.3.0` and `baileys-voip@0.1.3`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
 
-The [7.2.4 release](https://baileys.wiki/release-notes/v7-2-4) keeps existing sessions. WA2DC retains its own SQLite auth store. The optional Baileys driver import for `better-sqlite3` stays external to both bundles. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
+The [7.3.0 release](https://baileys.wiki/release-notes/v7-3-0) keeps existing sessions. WA2DC retains its own SQLite auth store. The optional Baileys driver import for `better-sqlite3` stays external to both bundles. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
 
 The 11 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before cache initialization.
 

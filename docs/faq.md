@@ -10,13 +10,13 @@ WhatsApp can require a socket restart immediately after successful pairing. WA2D
 
 ### Pairing times out with `QR refs attempts ended (408)`
 
-Scan the next fresh QR code or rerun `/pairwithcode` only after WA2DC posts a new pairing prompt. WA2DC prefers WhatsApp's current Web revision and falls back to Baileys' published revision when the live lookup is unavailable. This works around the upstream [Baileys pairing-version issue](https://github.com/WhiskeySockets/Baileys/issues/2679).
+Scan the next fresh QR code or rerun `/bot pair` only after WA2DC posts a new pairing prompt. WA2DC prefers WhatsApp's current Web revision and falls back to Baileys' published revision when the live lookup is unavailable. This works around the upstream [Baileys pairing-version issue](https://github.com/WhiskeySockets/Baileys/issues/2679).
 
 When WhatsApp refreshes a pending registration, WA2DC posts a replacement QR with a fresh registration secret. Scan the newest QR in the control channel. Existing linked sessions are unaffected.
 
-### `/pairwithcode` causes a restart
+### `/bot pair` causes a restart
 
-Fresh sessions use the Android browser profile for view-once support. Pairing codes can be more reliable under a Chrome profile, so WA2DC may store a temporary pairing profile, clear only the unregistered auth stub, and restart. Run `/pairwithcode` again after the new prompt.
+Fresh sessions use the Android browser profile for view-once support. Pairing codes can be more reliable under a Chrome profile, so WA2DC may store a temporary pairing profile, clear only the unregistered auth stub, and restart. Run `/bot pair` again after the new prompt.
 
 ### Pairing reports `failed to ack notification` or `Invalid buffer`
 
@@ -30,7 +30,7 @@ Packaged updates are validated for 120 seconds. Two nonzero exits in that window
 
 If you see `error in decoding frame` with `passStringToWasm0` and `__wbg_level` after updating to v2.7.0-beta.2, update to v2.7.0-beta.3 or later. Keep your existing `storage/` folder. This logger error can cause repeated connection timeouts even with a valid session.
 
-If the log shows `Stream Errored (ack)` with `class="status"`, update to 2.6.1 or later. WA2DC acknowledges WhatsApp status updates and reuses the saved session if this disconnect recurs. If an older version already cleared your session, pair once using the new QR or `/pairwithcode`.
+If the log shows `Stream Errored (ack)` with `class="status"`, update to 2.6.1 or later. WA2DC acknowledges WhatsApp status updates and reuses the saved session if this disconnect recurs. If an older version already cleared your session, pair once using the new QR or `/bot pair`.
 
 Transient connection loss is retried with backoff. If the session never recovers, restart once and pair again only after ordinary network, DNS, clock, and firewall problems have been ruled out.
 
@@ -42,7 +42,7 @@ Use WA2DC's generated authorization URL to invite the bot again. The authorizati
 
 ### Messages are empty or do not bridge from Discord
 
-Enable **Message Content Intent** on the Discord application's Bot page, then restart WA2DC. Also check `/oneway`, the whitelist, and the `redirectbots`/`redirectwebhooks` settings.
+Enable **Message Content Intent** on the Discord application's Bot page, then restart WA2DC. Also check `/bridge direction`, the whitelist, and the `/bridge redirect bots` and `/bridge redirect webhooks` settings.
 
 ### Does deleting a Discord message still work after restarting?
 
@@ -50,15 +50,15 @@ With delete mirroring enabled, deleting a message in a linked chat can also remo
 
 ### Where can commands be used?
 
-Slash commands can be invoked in any channel shared with the bot; replies are ephemeral outside `#control-room`. `/restart` is deliberately limited to the control channel. Use Discord role, channel, and command permissions to restrict access.
+Slash commands can be invoked in any channel shared with the bot; replies are ephemeral outside `#control-room`. `/bot restart` is deliberately limited to the control channel. Use Discord role, channel, and command permissions to restrict access.
 
-### `/ping` reports negative or unexpectedly high latency
+### `/bot ping` reports negative or unexpectedly high latency
 
-`/ping` compares Discord's interaction timestamp with the WA2DC host's system clock. An incorrect or drifting host clock can therefore produce a negative or unusually large value. Enable automatic time synchronization on the host, then try the command again.
+`/bot ping` compares Discord's interaction timestamp with the WA2DC host's system clock. An incorrect or drifting host clock can therefore produce a negative or unusually large value. Enable automatic time synchronization on the host, then try the command again.
 
 ### LID migration created a duplicate Discord channel
 
-Relink the WhatsApp chat to the original target with `/link contact:<contact> channel:<#old-channel> force:true`. To reuse the webhook from the duplicate target, use `/move from:<#duplicate-channel> to:<#old-channel> force:true`. Do not edit SQLite manually.
+Relink the WhatsApp chat to the original target with `/chat link contact:<contact> channel:<#old-channel> force:true`. To reuse the webhook from the duplicate target, use `/chat move from:<#duplicate-channel> to:<#old-channel> force:true`. Do not edit SQLite manually.
 
 ### A forum thread cannot be linked
 
@@ -90,7 +90,7 @@ WA2DC sends mono Ogg Opus voice notes directly. Install `ffmpeg` for other forma
 
 ### WhatsApp audio does not play on an older Discord client
 
-Run `/waaudiomp3 enabled:true` and install `ffmpeg`. If conversion is unavailable or fails, WA2DC preserves the original attachment.
+Run `/media mp3 enabled:true` and install `ffmpeg`. If conversion is unavailable or fails, WA2DC preserves the original attachment.
 
 ### A Discord video arrives as a file
 
@@ -130,11 +130,11 @@ WA2DC publishes the photos in order, with the caption on the first item. It chec
 
 ### A WhatsApp media album does not reach Discord
 
-WA2DC downloads album attachments sequentially into private temporary files and retries Discord from those files. If one download fails, the remaining attachments are sent with a notice; if all fail, the original text is preserved with a prompt to check WhatsApp. Check the privacy-safe staging/upload outcomes in `logs.txt`. On unusually slow links, lower `/setwamediaburstsize count:<1-10>` so each Discord request contains fewer files.
+WA2DC downloads album attachments sequentially into private temporary files and retries Discord from those files. If one download fails, the remaining attachments are sent with a notice; if all fail, the original text is preserved with a prompt to check WhatsApp. Check the privacy-safe staging/upload outcomes in `logs.txt`. On unusually slow links, lower `/media burst count:<1-10>` so each Discord request contains fewer files.
 
 ## Operations and releases
 
-### `/update` fails with `TAR_ENTRY_INFO` while installing v2.5.0 or v2.5.1
+### `/update apply` fails with `TAR_ENTRY_INFO` while installing v2.5.0 or v2.5.1
 
 The Linux and macOS runtime sidecar archives published with v2.5.0 and v2.5.1 contain absolute build-host symbolic links. The packaged updater intentionally rejects those links and restores the previous executable and runtime together. Do not bypass verification or keep retrying the affected release. Keep the working installation and upgrade directly to the first stable release newer than v2.5.1 when it is published.
 
@@ -154,14 +154,15 @@ Yes, in the 2.7 beta. Enable [voice calls](configuration.md#voice-calls) to answ
 
 Restart WA2DC. It verifies the [cache](configuration.md#media-tooling) and rebuilds missing or damaged files from the executable without downloading anything. If a warning persists, check disk space, permissions and whether the volume allows loading native libraries. Stop all WA2DC processes before clearing the cache, or point `WA2DC_CACHE_DIR` to another writable location and restart. If necessary, replace the executable with a verified copy.
 
-Keep `storage/`, your configuration and rollback backups intact. Older releases that still use a separate `runtime/` need their original files for rollback. The tiny compatibility archive on new releases only lets those older updaters complete the upgrade. With calls enabled, check for **Call engine loaded** in `/callstatus`.
+Keep `storage/`, your configuration and rollback backups intact. Older releases that still use a separate `runtime/` need their original files for rollback. The tiny compatibility archive on new releases only lets those older updaters complete the upgrade. With calls enabled, check for **Call engine loaded** in `/calls status`.
 
 ### Why did someone answer but hear nothing?
 
-An answered phone can still be waiting for the audio relay. When placing or answering a live call, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
+An answered phone can still be waiting for the audio relay. For Android logins, WA2DC now uses UDP for calls and voicemail. For other login profiles, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
 
 Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live call or voicemail relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
 
+- **Android login.** When `selectedPath` is `udp`, check the received packet count, then look for active media. The WebRTC candidate and ICE fields below apply only to other profiles.
 - **No path selected.** If `answerApplied` is true, `ice` stays at `checking` and `selected` is false, the bridge hasn't found a working network path. A timeout alone cannot identify the cause. Check that the host allows outbound UDP and replies. You normally do not need router port forwarding.
 - **Which path worked?** `remoteCandidates` counts the offered paths. When available, `selectedPath` shows `advertised` for the supplied port or `web` for the alternate port.
 - **Path selected, channel closed during setup.** If `selected` is true but `open` is false, the network checks progressed further. Keep the peer state and last step for troubleshooting. A null selection means the native library could not report it.
@@ -177,7 +178,7 @@ If you hear dropouts, note which side heard them and when. Check the nearby `aud
 
 ### How are packaged updates rolled back?
 
-`/update` verifies the signed manifest, platform, file size, SHA-256 digest and executable signature in a private staging directory before replacing the program. Older releases also require a signed runtime archive. `/rollback` restores the previous executable and any matching legacy runtime backup. Docker users can pin a previous image tag. Source users can check out an earlier revision and run `npm ci`.
+`/update apply` verifies the signed manifest, platform, file size, SHA-256 digest and executable signature in a private staging directory before replacing the program. Older releases also require a signed runtime archive. `/update rollback` restores the previous executable and any matching legacy runtime backup. Docker users can pin a previous image tag. Source users can check out an earlier revision and run `npm ci`.
 
 ### Why can I see an update but no Update button?
 

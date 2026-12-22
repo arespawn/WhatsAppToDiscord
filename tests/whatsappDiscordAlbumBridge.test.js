@@ -6,9 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-
 import discordJs from "discord.js";
-
 import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
@@ -16,6 +14,7 @@ import {
 import { cleanupActiveWhatsAppDiscordMediaStaging } from "../src/internal/whatsappDiscordMediaStaging.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
+import { emptyGuildCommands } from "./helpers/slashPath.js";
 
 const waitFor = async (predicate, timeoutMs = 3000) => {
 	const deadline = Date.now() + timeoutMs;
@@ -107,7 +106,7 @@ test("a ten-image album and surrounding text map without waiting for announcemen
 		};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => webhook;

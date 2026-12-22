@@ -26,7 +26,7 @@ const contactsCommands = {
 			const user = ctx.getUserOption("user");
 			if (!contact || !user?.id) {
 				await ctx.reply(
-					"Usage: `/linkmention contact:<name or number> user:<@user>`.",
+					"Usage: `/contacts mention link contact:<name or number> user:<@user>`.",
 				);
 				return;
 			}
@@ -69,7 +69,9 @@ const contactsCommands = {
 		async execute(ctx) {
 			const contact = ctx.getStringOption("contact");
 			if (!contact) {
-				await ctx.reply("Usage: `/unlinkmention contact:<name or number>`.");
+				await ctx.reply(
+					"Usage: `/contacts mention unlink contact:<name or number>`.",
+				);
 				return;
 			}
 
@@ -171,7 +173,7 @@ const contactsCommands = {
 		async execute(ctx) {
 			const contact = ctx.getStringOption("contact");
 			if (!contact) {
-				await ctx.reply("Usage: `/jidinfo contact:<name or number>`.");
+				await ctx.reply("Usage: `/contacts jid contact:<name or number>`.");
 				return;
 			}
 

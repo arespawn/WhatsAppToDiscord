@@ -62,6 +62,8 @@ const normalizeContactAvatarUrl = (value) => {
 
 const createDefaultSettings = () => ({
 	Calls: callDefaults(),
+	ActionOperatorRole: null,
+	GroupSuspensionAlerts: true,
 	Whitelist: [],
 	DiscordPrefixText: null,
 	DiscordPrefix: false,
@@ -156,6 +158,11 @@ const normalizeSettings = (raw = {}, { logger = null } = {}) => {
 		settings.WhatsAppAudioConversionFormat === "mp3" ? "mp3" : "original";
 	settings.Categories = uniqueDiscordIds(settings.Categories);
 	settings.Calls = normalizeCalls(settings.Calls);
+	settings.ActionOperatorRole =
+		typeof source.ActionOperatorRole === "string"
+			? normalizeDiscordId(source.ActionOperatorRole)
+			: null;
+	settings.GroupSuspensionAlerts = source.GroupSuspensionAlerts !== false;
 	settings.Whitelist = normalizeStringArray(settings.Whitelist);
 	settings.oneWay = normalizeOneWayMode(settings.oneWay);
 	settings.ReadReceiptMode = ["public", "dm", "reaction"].includes(

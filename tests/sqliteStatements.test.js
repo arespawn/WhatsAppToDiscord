@@ -122,3 +122,19 @@ test("message insertion, replacement and pruning commit or roll back together", 
 		assert.equal(store.getMessageStore("new").value, "saved");
 	});
 });
+
+test("action changes preserve the original expiry and never recreate expired rows", async () => {
+	const { default: messages } = await import("../src/messageStore.js");
+	await withStore(() => {
+		const key = { remoteJid: "123@g.us", id: "test" };
+		const cacheKey = "123@g.us|test";
+		const expiry = Date.now() + 5000;
+		store.setMessageStore(cacheKey, "{}", expiry);
+		messages.set({ key, wa2dcActionInvalid: true }, { preserveExpiry: true });
+		assert.equal(store.getMessageStore(cacheKey).expiresAt, expiry);
+		assert.equal(messages.get(key).wa2dcActionInvalid, true);
+		store.setMessageStore(cacheKey, "{}", Date.now() - 1);
+		messages.set({ key }, { preserveExpiry: true });
+		assert.equal(messages.get(key), null);
+	});
+});

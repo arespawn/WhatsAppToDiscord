@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-
 import discordJs from "discord.js";
-
 import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
@@ -12,6 +10,7 @@ import {
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 import initIsolatedStorage from "./helpers/initIsolatedStorage.js";
+import { emptyGuildCommands, slashPath } from "./helpers/slashPath.js";
 
 await initIsolatedStorage(import.meta.url);
 
@@ -37,6 +36,7 @@ const createInteraction = ({
 	userOptions = {},
 	roleOptions = {},
 }) => {
+	const path = slashPath(commandName);
 	const records = {
 		deferReply: [],
 		editReply: [],
@@ -46,8 +46,9 @@ const createInteraction = ({
 	return {
 		channelId,
 		channel: { id: channelId },
-		commandName,
+		commandName: path.commandName,
 		options: {
+			...path.options,
 			getString: (name) => (name in stringOptions ? stringOptions[name] : null),
 			getBoolean: (name) =>
 				name in booleanOptions ? booleanOptions[name] : null,
@@ -409,7 +410,7 @@ test("thread mode creates a separate managed forum when another bot owns the exi
 	}
 });
 
-test("/defaultchat and /threadnotifications update persisted thread settings", async () => {
+test("/chat default and /chat threads notifications update persisted thread settings", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -433,7 +434,7 @@ test("/defaultchat and /threadnotifications update persisted thread settings", a
 		state.settings.ThreadNotificationsEnabled = false;
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -447,7 +448,7 @@ test("/defaultchat and /threadnotifications update persisted thread settings", a
 
 		const defaultChatInteraction = createInteraction({
 			channelId: "control",
-			commandName: "defaultchat",
+			commandName: "chat default",
 			stringOptions: { mode: "thread", host_name: " Team A Threads! " },
 		});
 		fakeClient.emit("interactionCreate", defaultChatInteraction);
@@ -462,7 +463,7 @@ test("/defaultchat and /threadnotifications update persisted thread settings", a
 
 		const notificationsInteraction = createInteraction({
 			channelId: "control",
-			commandName: "threadnotifications",
+			commandName: "chat threads notifications",
 			booleanOptions: { enabled: true },
 		});
 		fakeClient.emit("interactionCreate", notificationsInteraction);
@@ -489,7 +490,7 @@ test("/defaultchat and /threadnotifications update persisted thread settings", a
 	}
 });
 
-test("/threadtargets uses one command for add/remove/list across roles and users", async () => {
+test("/chat threads targets uses one command for add/remove/list across roles and users", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -517,7 +518,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 		state.settings.ThreadNotificationUsers = [];
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -529,7 +530,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 
 		const addRole = createInteraction({
 			channelId: "control",
-			commandName: "threadtargets",
+			commandName: "chat threads targets",
 			stringOptions: { action: "add" },
 			roleOptions: { role: { id: "333", name: "Support" } },
 		});
@@ -543,7 +544,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 
 		const addUser = createInteraction({
 			channelId: "control",
-			commandName: "threadtargets",
+			commandName: "chat threads targets",
 			stringOptions: { action: "add" },
 			userOptions: { user: { id: "444", username: "Alice" } },
 		});
@@ -553,7 +554,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 
 		const listTargets = createInteraction({
 			channelId: "control",
-			commandName: "threadtargets",
+			commandName: "chat threads targets",
 			stringOptions: { action: "list" },
 		});
 		fakeClient.emit("interactionCreate", listTargets);
@@ -564,7 +565,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 
 		const removeRole = createInteraction({
 			channelId: "control",
-			commandName: "threadtargets",
+			commandName: "chat threads targets",
 			stringOptions: { action: "remove" },
 			roleOptions: { role: { id: "333", name: "Support" } },
 		});
@@ -592,7 +593,7 @@ test("/threadtargets uses one command for add/remove/list across roles and users
 	}
 });
 
-test("/link accepts forum threads and stores the parent webhook channel plus threadId", async () => {
+test("/chat link accepts forum threads and stores the parent webhook channel plus threadId", async () => {
 	const originalDiscordUtils = {
 		getGuild: utils.discord.getGuild,
 		getControlChannel: utils.discord.getControlChannel,
@@ -618,7 +619,7 @@ test("/link accepts forum threads and stores the parent webhook channel plus thr
 		restoreObject(state.goccRuns, {});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getChannel = async () => null;
@@ -657,7 +658,7 @@ test("/link accepts forum threads and stores the parent webhook channel plus thr
 
 		const interaction = createInteraction({
 			channelId: "control",
-			commandName: "link",
+			commandName: "chat link",
 			stringOptions: { contact: "Alice" },
 			channelOptions: { channel: targetThread },
 		});

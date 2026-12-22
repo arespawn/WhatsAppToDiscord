@@ -621,7 +621,7 @@ const updater = {
 		const header = `A new ${channel} version is available ${updateInfo.currVer} -> ${updateInfo.version}.`;
 		const urlLine = updateInfo.url ? `See ${updateInfo.url}` : null;
 		const footer = updateInfo.canSelfUpdate
-			? "Use /update or the buttons below to install, or /skipupdate to ignore."
+			? "Use /update apply or the buttons below to install, or /update skip to ignore."
 			: "This installation or platform cannot self-update. Pull the new image or install a supported release binary manually, then restart. Use Skip Update to dismiss this reminder.";
 
 		const rawChanges =

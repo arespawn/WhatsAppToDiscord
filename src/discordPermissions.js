@@ -58,7 +58,7 @@ function describe(flags) {
 export function missingServerPermissions(guild, flags = allFeatures) {
 	const permissions = guild?.members.me?.permissions;
 	if (!permissions)
-		return "Could not read the bot’s server permissions. Try /permissions again.";
+		return "Could not read the bot’s server permissions. Try /bot permissions again.";
 	const missing = flags.filter((flag) => !permissions.has(flag));
 	if (!missing.length) return "";
 	return [
@@ -106,7 +106,7 @@ export function permissionReport(guild, settings, chats) {
 	if (!lines.length) return "";
 	return [
 		...lines,
-		"Run /permissions in the control channel to check again.",
+		"Run /bot permissions in the control channel to check again.",
 	].join("\n");
 }
 

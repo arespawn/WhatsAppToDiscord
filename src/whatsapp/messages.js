@@ -1,7 +1,9 @@
 import { AttachmentBuilder } from "discord.js";
 import QRCode from "qrcode";
+import { localAlias } from "../internal/directUser.js";
 import { isWhatsAppViewOnceMessageType } from "../internal/filenames.js";
 import messageStore from "../messageStore.js";
+import { formatEvent } from "../pollUtils.js";
 import state from "../state.js";
 import {
 	isUnknownOrSelfDisplayName,
@@ -9,10 +11,17 @@ import {
 	UNKNOWN_DISPLAY_NAME,
 } from "./identity.js";
 import {
+	formatInteractiveMessage,
+	interactiveMessageTypes,
+} from "./interactive.js";
+import {
 	buildWordBoundaryMentionRegex,
 	WHATSAPP_MENTION_ALL_REGEX,
 } from "./mentions.js";
 import { profilePicture } from "./profilePictures.js";
+
+const restrictedQuote = (type) =>
+	type === "eventMessage" || interactiveMessageTypes.includes(type);
 
 const createMessages = (discord) => {
 	return {
@@ -64,42 +73,31 @@ const createMessages = (discord) => {
 			);
 			const quoteParticipantAlt = this.formatJid(context?.participantAlt);
 
-			const getStoredQuoteMessage = async () => {
-				if (!quoteId) return null;
-				const rawRemote = this.formatJid(rawMsg?.key?.remoteJid);
-				const rawRemoteAlt = this.formatJid(
-					rawMsg?.key?.remoteJidAlt ||
-						rawMsg?.key?.participantAlt ||
-						rawMsg?.remoteJidAlt,
-				);
-				const candidates = [
-					...new Set([rawRemote, rawRemoteAlt, quoteSourceJid].filter(Boolean)),
-				];
-				for (const remoteCandidate of [...candidates]) {
-					try {
-						const [primary, alternate] =
-							await this.hydrateJidPair(remoteCandidate);
-						[primary, alternate]
-							.map((entry) => this.formatJid(entry))
-							.forEach((entry) => {
-								if (entry && !candidates.includes(entry))
-									candidates.push(entry);
-							});
-					} catch (err) {
-						state.logger?.debug?.(
-							{ err },
-							"Failed to hydrate quote remote candidate",
-						);
-					}
-				}
-				for (const remoteJid of candidates) {
+			if (!qMsg && !quoteId) return null;
+			// A participant or quoted chat is never a fallback for the current chat.
+			// Only the paired account's local identity map may widen the lookup.
+			const rawRemote = this.formatJid(rawMsg?.key?.remoteJid);
+			const chats = [
+				rawRemote,
+				await localAlias(state.waClient, rawRemote),
+			].filter(Boolean);
+			const sameChat =
+				chats.length > 0 &&
+				[
+					channelJid,
+					quoteSourceJid,
+					this.formatJid(context?.placeholderKey?.remoteJid),
+				]
+					.filter(Boolean)
+					.every((jid) => chats.includes(jid));
+			const getStoredQuoteMessage = () => {
+				if (!quoteId || !sameChat) return null;
+				for (const remoteJid of chats) {
 					const stored = messageStore.get({ remoteJid, id: quoteId });
-					if (stored) return stored;
+					if (stored?.key?.remoteJid === remoteJid) return stored;
 				}
 				return null;
 			};
-
-			if (!qMsg && !quoteId) return null;
 
 			const quoteNameFromParticipant = async () => {
 				const [primary, alternate] = await this.hydrateJidPair(
@@ -121,7 +119,7 @@ const createMessages = (discord) => {
 				return this.jidToName(resolved);
 			};
 
-			const stored = await getStoredQuoteMessage();
+			const stored = getStoredQuoteMessage();
 			const quoteNameFromStore = async () => {
 				if (stored) {
 					return this.getSenderName(stored);
@@ -131,6 +129,7 @@ const createMessages = (discord) => {
 
 			if (!qMsg) {
 				let content = "";
+				let suppressEmbeds = false;
 				if (stored) {
 					const storedType = this.getMessageType(stored);
 					if (storedType) {
@@ -145,6 +144,7 @@ const createMessages = (discord) => {
 							{ mentionTarget: "name" },
 						);
 						content = parsed?.content || "";
+						suppressEmbeds = restrictedQuote(storedInnerType);
 					}
 				}
 				const quote = {
@@ -153,6 +153,7 @@ const createMessages = (discord) => {
 					content,
 					file: null,
 				};
+				if (suppressEmbeds) quote.suppressEmbeds = true;
 				if (quoteId) quote.id = quoteId;
 				if (quoteSourceJid) quote.sourceJid = quoteSourceJid;
 				return quote;
@@ -160,6 +161,7 @@ const createMessages = (discord) => {
 
 			const qMsgType = this.getMessageType({ message: qMsg });
 			const [nMsgType, message] = this.getMessage({ message: qMsg }, qMsgType);
+			if (restrictedQuote(nMsgType) && !sameChat) return null;
 			const { content } = await this.getContent(message, nMsgType, qMsgType, {
 				mentionTarget: "name",
 			});
@@ -194,6 +196,7 @@ const createMessages = (discord) => {
 
 			const quote = {
 				name: quoteName,
+				...(restrictedQuote(nMsgType) ? { suppressEmbeds: true } : {}),
 				content,
 				file,
 			};
@@ -205,6 +208,9 @@ const createMessages = (discord) => {
 		},
 		getMessage(rawMsg, msgType) {
 			if (msgType === "documentWithCaptionMessage") {
+				const interactive =
+					rawMsg.message[msgType]?.message?.interactiveMessage;
+				if (interactive) return ["interactiveMessage", interactive];
 				return [
 					"documentMessage",
 					rawMsg.message[msgType].message.documentMessage,
@@ -271,6 +277,10 @@ const createMessages = (discord) => {
 				"pollCreationMessageV2",
 				"pollCreationMessageV3",
 				"pollCreationMessageV4",
+				"pollCreationMessageV5",
+				"pollCreationMessageV6",
+				"eventMessage",
+				...interactiveMessageTypes,
 				"pollUpdateMessage",
 				"pollResultSnapshotMessage",
 				"pinInChatMessage",
@@ -312,6 +322,19 @@ const createMessages = (discord) => {
 			if (msg == null) {
 				return { content, discordMentions: [], discordMentionEveryone };
 			}
+			if (restrictedQuote(nMsgType)) {
+				const text =
+					nMsgType === "eventMessage"
+						? formatEvent(msg)
+						: formatInteractiveMessage(nMsgType, msg);
+				return {
+					content:
+						content +
+						(text || "Unsupported interactive message. Check WhatsApp."),
+					discordMentions: [],
+					discordMentionEveryone: false,
+				};
+			}
 			switch (nMsgType) {
 				case "conversation":
 					content += msg;
@@ -330,12 +353,14 @@ const createMessages = (discord) => {
 				case "pollCreationMessage":
 				case "pollCreationMessageV2":
 				case "pollCreationMessageV3":
-				case "pollCreationMessageV4": {
+				case "pollCreationMessageV4":
+				case "pollCreationMessageV5":
+				case "pollCreationMessageV6": {
 					const options = Array.isArray(msg.options) ? msg.options : [];
 					const optionText = options
 						.map((opt, idx) => `${idx + 1}. ${opt.optionName || "Option"}`)
 						.join("\n");
-					const selectable = msg.selectableOptionsCount || msg.selectableCount;
+					const selectable = msg.selectableOptionsCount ?? msg.selectableCount;
 					content += `Poll: ${msg.name || "Untitled poll"}`;
 					if (selectable && selectable > 1) {
 						content += ` (select up to ${selectable})`;

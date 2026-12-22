@@ -31,14 +31,14 @@ An encrypted database exits at startup if its passphrase is missing or wrong. Ba
 
 ## Important bridge defaults
 
-- New WhatsApp chats create regular Discord channels. `/defaultchat` can switch to managed forum threads.
-- Bridging is bidirectional. `/oneway` can restrict it to WhatsApp → Discord or Discord → WhatsApp.
+- New WhatsApp chats create regular Discord channels. `/chat default` can switch to managed forum threads.
+- Bridging is bidirectional. `/bridge direction` can restrict it to WhatsApp → Discord or Discord → WhatsApp.
 - An empty whitelist permits every linked chat. Adding entries restricts bridging to those chats.
-- Discord attachments upload to WhatsApp by default; Discord embeds do not. Newsletter image/video attachments also upload as media; `/newsletterurlfallback enabled:true` switches them to plain links.
-- WhatsApp audio stays in its original format unless `/waaudiomp3 enabled:true` is selected.
+- Discord attachments upload to WhatsApp by default; Discord embeds do not. Newsletter image/video attachments also upload as media; `/newsletter links enabled:true` switches them to plain links.
+- WhatsApp audio stays in its original format unless `/media mp3 enabled:true` is selected.
 - WhatsApp media uploads to Discord use batches of 10 attachments. WA2DC stages them sequentially in a private operating-system temporary directory so retries can replay the same files, then removes the batch after delivery or fallback.
 - Mirrored deletions and public read-receipt notifications are enabled.
-- Contact avatars come from WhatsApp by default. `/setavatar` stores a custom HTTPS image URL for a contact; `/resetavatar` removes it.
+- Contact avatars come from WhatsApp by default. `/contacts avatar set` stores a custom HTTPS image URL for a contact; `/contacts avatar reset` removes it.
 - Local downloads, the local download server, HTTPS, and download pruning are disabled.
 - The local download server defaults to `127.0.0.1:8080` and generates `localhost` URLs.
 - Update notifications follow the stable channel.
@@ -84,10 +84,10 @@ The built-in server is local-only by default. To expose it to other devices, con
 
 | Installation | Notification | Self-update | Rollback |
 | --- | --- | --- | --- |
-| Linux x64 packaged binary | Yes | Yes | `/rollback` and automatic startup rollback when backups exist |
-| Linux ARM64 packaged binary | Yes | Yes | `/rollback` and automatic startup rollback when backups exist |
-| macOS Intel packaged binary | Yes | Yes | `/rollback` and automatic startup rollback when backups exist |
-| Windows x64 packaged binary | Yes | Yes | `/rollback` and automatic startup rollback when backups exist |
+| Linux x64 packaged binary | Yes | Yes | `/update rollback` and automatic startup rollback when backups exist |
+| Linux ARM64 packaged binary | Yes | Yes | `/update rollback` and automatic startup rollback when backups exist |
+| macOS Intel packaged binary | Yes | Yes | `/update rollback` and automatic startup rollback when backups exist |
+| Windows x64 packaged binary | Yes | Yes | `/update rollback` and automatic startup rollback when backups exist |
 | Other packaged platform, including macOS/Windows ARM | Yes | No update button; install manually | Manual replacement |
 | Docker | Yes | No | Pull a previous image tag and recreate the service |
 | Node.js source | Yes | No | Check out the previous source revision and run `npm ci` |
@@ -102,15 +102,15 @@ Stable checks use GitHub's latest stable-release endpoint and never select a pre
 
 In the 2.7 beta, a server administrator can run these commands in the control channel.
 
-1. Run `/permissions` to check the bot’s access. The invite requests View Channel, Read Message History, Send Messages, Send Messages in Threads, Manage Channels, Manage Roles, Connect, Speak and Use Voice Activity. Move Members lets it move someone who is already in voice on this server. Allow outbound UDP for Discord and WhatsApp.
-2. Run `/calloperator action:add role:@Team` or choose `/callaccess mode:everyone`. Operators start, answer and decline calls. Both modes require access to the conversation. Initially the operator list is empty.
-3. Run `/calls enabled:true` and check `/callstatus`. If voice room permissions are missing, grant them and repeat the enable command. Use `/calls enabled:false` to stop live calls.
+1. Run `/bot permissions` to check the bot’s access. The invite requests View Channel, Read Message History, Send Messages, Send Messages in Threads, Manage Channels, Manage Roles, Connect, Speak and Use Voice Activity. Move Members lets it move someone who is already in voice on this server. Allow outbound UDP for Discord and WhatsApp.
+2. Run `/calls operator action:add role:@Team` or choose `/calls access mode:everyone`. Operators start, answer and decline calls. Both modes require access to the conversation. Initially the operator list is empty.
+3. Run `/calls enable enabled:true` and check `/calls status`. If voice room permissions are missing, grant them and repeat the enable command. Use `/calls enable enabled:false` to stop live calls.
 
-Only bidirectional, whitelisted direct chats are eligible. One call can run at a time. Use **Answer** or `/call` in the linked chat. If you are outside voice, click the private room link and join before the offer expires. **Decline** asks for confirmation because it stops ringing on all WhatsApp devices. Video offers can be answered with audio only.
+Only bidirectional, whitelisted direct chats are eligible. One call can run at a time. Use **Answer** or `/calls start` in the linked chat. If you are outside voice, click the private room link and join before the offer expires. **Decline** asks for confirmation because it stops ringing on all WhatsApp devices. Video offers can be answered with audio only.
 
 For incoming calls, WA2DC checks the sender’s WhatsApp ID and any phone number already linked to it. A number reported by the call alone cannot grant access or move a chat. If you have a whitelist and WA2DC cannot match a caller to a listed number, the caller’s WhatsApp ID must itself be allowed. The same check applies to voicemail and missed-call replies.
 
-Anyone who can view and read the linked channel or forum thread can click **Join call** and talk to the WhatsApp contact. The bot grants access individually. Discord administrators can bypass channel permissions. If someone enters outside this flow the bridge stops. When the controller leaves, the longest-connected eligible member takes over. Without a successor the call ends. Use **Hang up** or `/hangup` in the linked conversation to end it for everyone.
+Anyone who can view and read the linked channel or forum thread can click **Join call** and talk to the WhatsApp contact. The bot grants access individually. Discord administrators can bypass channel permissions. If someone enters outside this flow the bridge stops. When the controller leaves, the longest-connected eligible member takes over. Without a successor the call ends. Use **Hang up** or `/calls hangup` in the linked conversation to end it for everyone.
 
 Voice reception depends on Discord behavior that can change. Test both directions in a private chat before relying on it. Group calls retain normal notifications. With all three call features disabled, direct calls do too.
 
@@ -118,15 +118,21 @@ Voice reception depends on Discord behavior that can change. Test both direction
 
 Live calling, automatic pickup and missed-call replies are independent. All three start off. A server administrator can configure them in the control channel. Give the bot **Attach Files** and permission to post in each linked conversation. Check who can read those channels before collecting messages.
 
-1. Run `/voicemailpreview` to hear the Greek and English recordings and read the default reply. The preview appears in the control channel.
-2. Run `/voicemail enabled:true` to answer after 20 seconds. The caller hears the greeting and a tone, then can leave up to 60 seconds of audio. **Send to voicemail** lets an operator skip the wait. Joining voice and connecting first cancels pickup. A video offer uses audio only.
-3. Run `/voicemailsettings reply:text` to ask callers who hang up early or get declined to send a text or voice message on WhatsApp. Use `reply:voice` for a voice note or `reply:off` for no follow-up. Replies from callers arrive in Discord like any other WhatsApp message.
-4. To change the timing, try `/voicemailsettings ring_seconds:15 record_seconds:90 cooldown_minutes:60`. WA2DC sends at most one automatic follow-up per caller during the cooldown. Answering elsewhere, offline call history and completed voicemail sessions do not trigger a reply.
+1. Run `/voicemail preview` to hear the Greek and English recordings and read the default reply. The preview appears in the control channel.
+2. Run `/voicemail enable enabled:true` to answer after 20 seconds. The caller hears the greeting and a tone, then can leave up to 60 seconds of audio. **Send to voicemail** lets an operator skip the wait. Joining voice and connecting first cancels pickup. A video offer uses audio only.
+3. Run `/voicemail settings reply:text` to ask callers who hang up early or get declined to send a text or voice message on WhatsApp. Use `reply:voice` for a voice note or `reply:off` for no follow-up. Replies from callers arrive in Discord like any other WhatsApp message.
+4. To change the timing, try `/voicemail settings ring_seconds:15 record_seconds:90 cooldown_minutes:60`. WA2DC sends at most one automatic follow-up per caller during the cooldown. Answering elsewhere, offline call history and completed voicemail sessions do not trigger a reply.
 
 If a temporary connection error prevents voicemail from starting, the bot retries once on the same call. If voicemail fails, the Discord card shows which step failed. With either text or voice replies enabled, the bot sends a separate Greek and English text asking for a WhatsApp voice note. It shares the missed-call cooldown. If the bot cannot accept the call because Discord attachments are unavailable, it waits for a missed or declined call first. Silence and a normal hangup during the greeting do not trigger this text.
 
-Use `/missedtext` to write your own text. Use `/voicemailgreeting` to replace either recording. Ask the caller to leave a recorded message after the tone in your live greeting. WA2DC adds the tone. Audio plays locally without a speech service or API key.
+Use `/voicemail text` to write your own text. Use `/voicemail greeting` to replace either recording. Ask the caller to leave a recorded message after the tone in your live greeting. WA2DC adds the tone. Audio plays locally without a speech service or API key.
 
 The bot posts a WAV file to the linked Discord chat or thread. It stops after five seconds of quiet following speech, ten seconds without speech, hangup or the configured limit, whichever comes first. Silence is discarded. The Discord upload limit can shorten recordings. WA2DC keeps no local copy after delivery or upload failure. Deleting a voicemail in Discord follows Discord's retention policy. Make sure you have permission to collect and share voicemail where you operate.
 
-Use `/voicemail enabled:false` to stop automatic pickup. Also set `/voicemailsettings reply:off` to stop automatic follow-ups. The same bidirectional routing, direct-chat and whitelist checks apply to all three options.
+Use `/voicemail enable enabled:false` to stop automatic pickup. Also set `/voicemail settings reply:off` to stop automatic follow-ups. The same bidirectional routing, direct-chat and whitelist checks apply to all three options.
+
+## WhatsApp actions and group alerts
+
+Only Discord administrators can use new shared-account actions until an administrator assigns a role with `/bot operator` in the control channel. Call operators remain separate. Use `/group alerts` to disable or enable suspension and restoration notices independently. These group notices default to on. See the [command guide](commands.md#whatsapp-actions) for limits and privacy details.
+
+Android logins use UDP for WhatsApp calls and voicemail. Other profiles continue to use WebRTC. Keep the existing login profile when upgrading. A connected relay alone cannot confirm working two-way audio.

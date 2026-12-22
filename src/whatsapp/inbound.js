@@ -1,10 +1,5 @@
-import {
-	proto,
-	updateMessageWithPollUpdate,
-	WAMessageStatus,
-	WAMessageStubType,
-} from "baileys";
-import messageStore from "../messageStore.js";
+import { proto, WAMessageStatus, WAMessageStubType } from "baileys";
+
 import {
 	getNewsletterAckError,
 	getNewsletterServerIdFromMessage,
@@ -15,30 +10,41 @@ import {
 	noteNewsletterAckError,
 	resolveNewsletterAckWaiters,
 } from "../newsletterBridge.js";
-import { getPollOptions } from "../pollUtils.js";
+import { getPollCreation } from "../pollUtils.js";
 import state from "../state.js";
 import utils from "../utils.js";
-import { storeMessage } from "./messageStore.js";
+import { interactiveMessageTypes } from "./interactive.js";
+import { invalidateAction, storeMessage } from "./messageStore.js";
 import {
 	mapNewsletterServerIdFromOutbound,
 	mapPendingNewsletterServerId,
 } from "./newsletterMapping.js";
 import {
-	formatPollForDiscord,
-	getPollCreation,
-	handlePollUpdateMessage,
+	parentContent,
+	receiveOption,
+	receiveParentEdit,
+	receiveResponses,
+	withParent,
 } from "./polls.js";
 import { allowsWhatsAppToDiscord, normalizeSendJid } from "./routing.js";
 
 const isPinInChatMessage = (message = {}) => !!message?.pinInChatMessage;
 
 function registerIncomingMessages({ client, onEvent, echoes }) {
-	const handleUpsert = async (update) => {
+	const invalidateEdit = async (key, message) => {
+		const id =
+			message.editedMessage?.message?.protocolMessage?.key?.id ?? key?.id;
+		if (id && state.lastMessages?.[id])
+			await withParent(id, () => invalidateAction({ ...key, id }, true));
+	};
+	const handleUpsert = async (update, fromUpdate = false) => {
 		if (["notify", "append"].includes(update.type)) {
 			for await (const rawMessage of update.messages) {
 				const messageId = normalizeBridgeMessageId(
 					utils.whatsapp.getId(rawMessage),
 				);
+				if (!fromUpdate && rawMessage.message?.editedMessage)
+					await invalidateEdit(rawMessage.key, rawMessage.message);
 				const outboundId = normalizeBridgeMessageId(rawMessage?.key?.id);
 				const serverId = normalizeBridgeMessageId(
 					getNewsletterServerIdFromMessage(rawMessage),
@@ -106,12 +112,33 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					mapNewsletterServerIdFromOutbound({ outboundId, serverId });
 					continue;
 				}
-				const messageType = utils.whatsapp.getMessageType(rawMessage);
+				if (!utils.whatsapp.inWhitelist(rawMessage)) continue;
 				if (
-					!utils.whatsapp.inWhitelist(rawMessage) ||
-					!utils.whatsapp.sentAfterStart(rawMessage) ||
-					!messageType
+					rawMessage.message?.secretEncryptedMessage &&
+					(await receiveOption(rawMessage))
 				)
+					continue;
+				const messageType = utils.whatsapp.getMessageType(rawMessage);
+				if (messageType === "pollUpdateMessage") continue; // Baileys supplies decrypted votes via messages.update.
+				if (
+					messageType === "editedMessage" &&
+					(await receiveParentEdit(rawMessage.key, rawMessage))
+				)
+					continue;
+				if (
+					state.lastMessages?.[messageId] &&
+					messageType &&
+					(getPollCreation(rawMessage.message ?? {}) ||
+						messageType === "eventMessage" ||
+						interactiveMessageTypes.includes(
+							utils.whatsapp.getMessage(rawMessage, messageType)[0],
+						))
+				) {
+					if (rawMessage.pollUpdates || rawMessage.eventResponses)
+						await receiveResponses(rawMessage.key, rawMessage);
+					continue;
+				}
+				if (!utils.whatsapp.sentAfterStart(rawMessage) || !messageType)
 					continue;
 
 				// A mapped edit is a patch. Keep the original payload for retries and message secrets.
@@ -123,11 +150,6 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					!state.settings.MirrorWAStatuses
 				) {
 					continue;
-				}
-
-				if (messageType === "pollUpdateMessage") {
-					const handled = await handlePollUpdateMessage(client, rawMessage);
-					if (handled) continue;
 				}
 
 				const channelJid = await utils.whatsapp.getChannelJid(rawMessage);
@@ -193,17 +215,18 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					channelJid,
 				);
 				const pollCreation = getPollCreation(rawMessage.message);
-				if (pollCreation) {
-					const pollText = formatPollForDiscord(rawMessage);
+				if (pollCreation || messageType === "eventMessage") {
+					const pollText = parentContent(rawMessage);
 					const name = await utils.whatsapp.getSenderName(
 						rawMessage,
 						senderJid,
 					);
-					const pollOptions = getPollOptions(pollCreation);
+
 					state.dcClient.emit("whatsappMessage", {
 						id: utils.whatsapp.getId(rawMessage),
 						name,
-						content: pollText || pollCreation.name || "Poll",
+						content: pollText,
+						parentKey: rawMessage.key,
 						quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 						file: null,
 						profilePic: await utils.whatsapp.getProfilePic(
@@ -218,12 +241,9 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 							rawMessage?.message?.messageContextInfo,
 						),
 						isEdit: false,
-						isPoll: true,
-						pollOptions,
-						pollSelectableCount:
-							pollCreation.selectableOptionsCount ||
-							pollCreation.selectableCount ||
-							1,
+						isPoll: !!pollCreation,
+						isEvent: !pollCreation,
+						suppressEmbeds: true,
 					});
 					const ts = utils.whatsapp.getTimestamp(rawMessage);
 					if (ts > state.startTime) state.startTime = ts;
@@ -258,6 +278,7 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 						rawMessage?.message?.messageContextInfo,
 					),
 					isEdit: messageType === "editedMessage",
+					suppressEmbeds: interactiveMessageTypes.includes(nMsgType),
 					discordMentions,
 					discordMentionEveryone,
 				});
@@ -348,6 +369,7 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 	onEvent("messages.delete", async (updates) => {
 		const keys = "keys" in updates ? updates.keys : updates;
 		for (const key of keys) {
+			await withParent(key?.id, () => invalidateAction(key));
 			if (!utils.whatsapp.inWhitelist({ key })) continue;
 			const jid = await utils.whatsapp.getChannelJid({ key });
 			if (!jid) continue;
@@ -362,6 +384,27 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 
 	onEvent("messages.update", async (updates) => {
 		for (const { update, key } of updates) {
+			const protocol = update.message?.protocolMessage;
+			const isDelete =
+				protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE ||
+				update.messageStubType === WAMessageStubType.REVOKE;
+			if (isDelete) {
+				const msgKey = { ...key, id: protocol?.key?.id ?? key.id };
+				await withParent(msgKey.id, () => invalidateAction(msgKey));
+				if (!utils.whatsapp.inWhitelist({ key: msgKey })) continue;
+				state.dcClient.emit("whatsappDelete", {
+					id: msgKey.id,
+					jid: await utils.whatsapp.getChannelJid({ key: msgKey }),
+				});
+				continue;
+			}
+			if (update?.message?.editedMessage)
+				await invalidateEdit(key, update.message);
+			if (
+				update?.message?.editedMessage &&
+				(await receiveParentEdit(key, update))
+			)
+				continue;
 			// Outside a buffered batch Baileys sends the same edit separately.
 			if (
 				update?.message?.editedMessage &&
@@ -370,7 +413,10 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 				typeof state.lastMessages[key.id] === "string" &&
 				allowsWhatsAppToDiscord()
 			) {
-				await handleUpsert({ type: "notify", messages: [{ ...update, key }] });
+				await handleUpsert(
+					{ type: "notify", messages: [{ ...update, key }] },
+					true,
+				);
 			}
 			const normalizedRemoteJid = normalizeSendJid(key?.remoteJid);
 			if (
@@ -425,52 +471,8 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					"Newsletter send failed with ack error",
 				);
 			}
-			if (Array.isArray(update.pollUpdates) && update.pollUpdates.length) {
-				const pollMessage = messageStore.get({
-					...key,
-					remoteJid: utils.whatsapp.formatJid(key?.remoteJid),
-				});
-				if (!pollMessage) {
-					state.logger?.warn(
-						{ key },
-						"Received poll update without stored poll creation message",
-					);
-					continue;
-				}
-				for (const pollUpdate of update.pollUpdates) {
-					updateMessageWithPollUpdate(pollMessage, pollUpdate);
-				}
-				storeMessage(pollMessage);
-				const pollText = formatPollForDiscord(pollMessage);
-				const channelJid = await utils.whatsapp.getChannelJid({ key });
-				if (pollText && channelJid) {
-					state.dcClient.emit("whatsappMessage", {
-						id: key.id,
-						name: await utils.whatsapp.getSenderName(pollMessage),
-						content: pollText,
-						channelJid,
-						profilePic: await utils.whatsapp.getProfilePic(pollMessage),
-						isGroup: utils.whatsapp.isGroup({ key }),
-						isForwarded: false,
-						isEdit: true,
-						isPoll: true,
-						pollOptions: getPollOptions(getPollCreation(pollMessage.message)),
-						pollSelectableCount:
-							pollMessage?.message?.pollCreationMessage
-								?.selectableOptionsCount ||
-							pollMessage?.message?.pollCreationMessage?.selectableCount ||
-							pollMessage?.message?.pollCreationMessageV2
-								?.selectableOptionsCount ||
-							pollMessage?.message?.pollCreationMessageV2?.selectableCount ||
-							pollMessage?.message?.pollCreationMessageV3
-								?.selectableOptionsCount ||
-							pollMessage?.message?.pollCreationMessageV3?.selectableCount ||
-							pollMessage?.message?.pollCreationMessageV4
-								?.selectableOptionsCount ||
-							pollMessage?.message?.pollCreationMessageV4?.selectableCount ||
-							1,
-					});
-				}
+			if (update.pollUpdates?.length || update.eventResponses?.length) {
+				await receiveResponses(key, update);
 				continue;
 			}
 			if (isPinInChatMessage(update.message)) {
@@ -534,18 +536,6 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 					jid: await utils.whatsapp.getChannelJid({ key }),
 				});
 			}
-
-			const protocol = update.message?.protocolMessage;
-			const isDelete =
-				protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE ||
-				update.messageStubType === WAMessageStubType.REVOKE;
-			if (!isDelete) continue;
-			const msgKey = protocol?.key || key;
-			if (!utils.whatsapp.inWhitelist({ key: msgKey })) continue;
-			state.dcClient.emit("whatsappDelete", {
-				id: msgKey.id,
-				jid: await utils.whatsapp.getChannelJid({ key: msgKey }),
-			});
 		}
 	});
 }

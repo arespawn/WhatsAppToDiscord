@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { ApplicationCommandOptionType as Type } from "discord.js";
 import { slashCommands } from "../src/discordHandler.js";
 
 const rootDir = path.resolve(import.meta.dirname, "..");
@@ -17,7 +18,9 @@ const walkFiles = (directory) =>
 	});
 
 const parseCommandSections = (markdown) => {
-	const headings = [...markdown.matchAll(/^### `\/([a-z0-9]+)`\s*$/gmu)];
+	const headings = [
+		...markdown.matchAll(/^### `\/([a-z0-9_-]+(?: [a-z0-9_-]+){1,2})`\s*$/gmu),
+	];
 	return headings.map((heading, index) => ({
 		name: heading[1],
 		body: markdown.slice(
@@ -44,7 +47,17 @@ const isExternalTarget = (target) =>
 test("the slash-command reference matches runtime registration metadata", () => {
 	const markdown = readText(commandsPath);
 	const sections = parseCommandSections(markdown);
-	const expectedNames = slashCommands.map(({ name }) => name).sort();
+	const commands = slashCommands.flatMap((group) =>
+		group.options.flatMap((option) =>
+			option.type === Type.SubcommandGroup
+				? option.options.map((sub) => ({
+						...sub,
+						name: [group.name, option.name, sub.name].join(" "),
+					}))
+				: [{ ...option, name: [group.name, option.name].join(" ") }],
+		),
+	);
+	const expectedNames = commands.map(({ name }) => name).sort();
 	const documentedNames = sections.map(({ name }) => name).sort();
 
 	assert.equal(
@@ -55,22 +68,20 @@ test("the slash-command reference matches runtime registration metadata", () => 
 	assert.deepEqual(documentedNames, expectedNames);
 
 	const commandByName = new Map(
-		slashCommands.map((command) => [command.name, command]),
+		commands.map((command) => [command.name, command]),
 	);
 	for (const section of sections) {
-		const usageLines = [
-			...section.body.matchAll(/^Usage: `\/([a-z0-9]+)([^`]*)`\s*$/gmu),
-		];
+		const usageLines = [...section.body.matchAll(/^Usage: `\/([^`]*)`\s*$/gmu)];
 		assert.equal(
 			usageLines.length,
 			1,
 			`/${section.name} must have one normalized Usage line`,
 		);
 		const [usage] = usageLines;
-		assert.equal(usage[1], section.name);
+		assert.equal(usage[1].split(/ [a-z][a-z0-9_]*:/u)[0], section.name);
 
 		const documentedOptions = [
-			...usage[2].matchAll(/\b([a-z][a-z0-9_]*):/gu),
+			...usage[1].matchAll(/\b([a-z][a-z0-9_]*):/gu),
 		].map((match) => match[1]);
 		const registeredOptions = commandByName
 			.get(section.name)

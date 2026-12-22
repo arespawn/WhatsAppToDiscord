@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-
 import discordJs from "discord.js";
-
 import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
@@ -12,6 +10,7 @@ import {
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 import initIsolatedStorage from "./helpers/initIsolatedStorage.js";
+import { emptyGuildCommands } from "./helpers/slashPath.js";
 
 await initIsolatedStorage(import.meta.url);
 
@@ -87,7 +86,7 @@ test("Discord typing updates WhatsApp presence", async () => {
 		state.chats["123@jid"] = { channelId: "chan-1" };
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "123@jid";
@@ -150,7 +149,7 @@ test("oneWay gating blocks WhatsApp -> Discord forwards in discordHandler", asyn
 		state.settings.oneWay = "to-whatsapp";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -240,7 +239,7 @@ test("WhatsApp call notification send failures do not crash discordHandler", asy
 			},
 		};
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({ id: "webhook-1" });
@@ -317,7 +316,7 @@ test("WhatsApp view once media is sent to Discord as a spoiler attachment", asyn
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -428,7 +427,7 @@ test("WhatsApp spoiler files are uploaded to Discord with spoiler filenames", as
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -519,7 +518,7 @@ test("WhatsApp newsletter reactions resolve Discord message via value-side mappi
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 
@@ -604,7 +603,7 @@ test("WhatsApp sender platform suffix appends to mirrored Discord messages", asy
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -683,7 +682,7 @@ test("WhatsApp @all payload allows Discord @everyone mention", async () => {
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -781,7 +780,7 @@ test("Discord messageDelete emits discordDelete for bridged messages", async () 
 		state.reactions = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -859,7 +858,7 @@ test("Discord messageDelete in newsletter channels notifies manual WhatsApp dele
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "120363123456789@newsletter";
@@ -970,7 +969,7 @@ test("Discord messageDelete in newsletter channels does not wait for server_id m
 		state.reactions = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "120363123456789@newsletter";
@@ -1048,7 +1047,7 @@ test("Discord newsletter deletes clear local mappings and skip WhatsApp delete",
 		state.reactions = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "120363123456789@newsletter";
@@ -1123,7 +1122,7 @@ test("Discord pin system messages are not forwarded to WhatsApp", async () => {
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -1185,7 +1184,7 @@ test("Discord raw forward metadata is emitted in discordMessage payload", async 
 		state.settings.ControlChannelID = "control";
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -1319,7 +1318,7 @@ test("WhatsApp forwarded message includes bridged source channel and jump link w
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async (jid) => ({
@@ -1426,7 +1425,7 @@ test("WhatsApp forwarded message without resolvable source keeps clean forwarded
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -1525,7 +1524,7 @@ test("WhatsApp forwarded message links source channel when quote sourceJid is br
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -1634,7 +1633,7 @@ test("WhatsApp forwarded message links source channel when quote sourceJid resol
 		};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.getOrCreateChannel = async () => ({
@@ -1724,7 +1723,7 @@ test("Discord bot messages can be blocked from forwarding to WhatsApp", async ()
 		state.settings.redirectWebhooks = true;
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -1820,7 +1819,7 @@ test("Discord broadcast/crosspost webhooks require redirectannouncements when re
 		});
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -1913,7 +1912,7 @@ test("Unbridged bot deletes do not spam errors when redirectBots is disabled", a
 		state.lastMessages = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -1976,7 +1975,7 @@ test("Discord messageUpdate emits discordEdit for bridged messages", async () =>
 		state.lastMessages = { "dc-edit": "wa-edit" };
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -2082,7 +2081,7 @@ test("Discord pin changes sync to WhatsApp via waClient.sendMessage", async () =
 		state.sentPins.clear();
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -2163,7 +2162,7 @@ test("Discord reactions emit discordReaction towards WhatsApp", async () => {
 		state.lastMessages = { "dc-react": "wa-react" };
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "jid@s.whatsapp.net";
@@ -2233,7 +2232,7 @@ test("Discord newsletter reactions require a mapped server_id before emitting", 
 		state.reactions = {};
 
 		utils.discord.getGuild = async () => ({
-			commands: { set: async () => {} },
+			commands: emptyGuildCommands(),
 		});
 		utils.discord.getControlChannel = async () => ({ send: async () => {} });
 		utils.discord.channelIdToJid = () => "120363123456789@newsletter";

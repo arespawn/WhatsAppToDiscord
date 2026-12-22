@@ -6,7 +6,7 @@
 
 ## Add or change a slash command
 
-Slash commands live in `src/discord/commands/`. Add each command to the relevant group and include new groups in `registry.js`. Keep the order stable and leave the unknown command unregistered. Define the registration `description`, ordered `options`, and `execute(ctx)` implementation.
+Slash commands live in `src/discord/commands/`. Declare new WhatsApp actions with full path keys in the maps exported through `extra.js`. Register group descriptions in `registry.js`. Legacy handlers use a translation table to keep internal action names stable. Update migration and dispatch tests when changing paths. Keep the order stable and leave the unknown command unregistered. Define the registration `description`, ordered `options`, and `execute(ctx)` implementation.
 
 - Keep registration through `slashCommands` / `registerSlashCommands()`.
 - Keep replies ephemeral outside the control channel through `CommandResponder`.

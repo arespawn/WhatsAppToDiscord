@@ -140,7 +140,7 @@ const setupCommands = {
 			if (!isWhatsAppAuthRegistered() && !isUsingPairingCodeBrowserProfile()) {
 				if (isWhatsAppBrowserProfileForced()) {
 					await ctx.reply(
-						`WA2DC is currently forced to use \`${process.env[WHATSAPP_BROWSER_PROFILE_ENV]}\` through \`${WHATSAPP_BROWSER_PROFILE_ENV}\`. Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` profile. Remove the override or set \`${WHATSAPP_BROWSER_PROFILE_ENV}=${PAIRING_CODE_BROWSER_PROFILE}\`, restart, then run \`/pairwithcode\` again.`,
+						`WA2DC is currently forced to use \`${process.env[WHATSAPP_BROWSER_PROFILE_ENV]}\` through \`${WHATSAPP_BROWSER_PROFILE_ENV}\`. Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` profile. Remove the override or set \`${WHATSAPP_BROWSER_PROFILE_ENV}=${PAIRING_CODE_BROWSER_PROFILE}\`, restart, then run \`/bot pair\` again.`,
 					);
 					return;
 				}
@@ -150,7 +150,7 @@ const setupCommands = {
 				);
 				await utils.whatsapp.deleteSession();
 				await requestSafeRestart(ctx, {
-					message: `Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` WhatsApp browser profile, so WA2DC will restart and switch profiles. This profile is not expected to support WhatsApp view-once media as the default Android profile; Android remains the default for QR pairing and view-once support. After the restart, run \`/pairwithcode phone:${number}\` again to get the code.`,
+					message: `Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` WhatsApp browser profile, so WA2DC will restart and switch profiles. This profile is not expected to support WhatsApp view-once media as the default Android profile; Android remains the default for QR pairing and view-once support. After the restart, run \`/bot pair phone:${number}\` again to get the code.`,
 					reason: "pairing-code-browser-profile",
 				});
 				return;
@@ -158,7 +158,7 @@ const setupCommands = {
 
 			if (typeof state.waClient?.requestPairingCode !== "function") {
 				await ctx.reply(
-					"WhatsApp is not ready yet. Wait for the QR/pairing prompt, then run `/pairwithcode` again.",
+					"WhatsApp is not ready yet. Wait for the QR/pairing prompt, then run `/bot pair` again.",
 				);
 				return;
 			}
@@ -180,7 +180,7 @@ const setupCommands = {
 				const message =
 					ready.reason === "connected"
 						? "WhatsApp is already connected. To pair a different account, remove the existing WhatsApp linked device/session first, then restart pairing."
-						: "WhatsApp is not ready for pairing yet. Wait for the QR/pairing prompt, then run `/pairwithcode` again.";
+						: "WhatsApp is not ready for pairing yet. Wait for the QR/pairing prompt, then run `/bot pair` again.";
 				await ctx.reply(message);
 				return;
 			}
@@ -196,7 +196,7 @@ const setupCommands = {
 			}
 			if (!isWhatsAppPairingReady()) {
 				await ctx.reply(
-					"WhatsApp pairing window changed before a code could be requested. Wait for the next QR/pairing prompt, then run `/pairwithcode` again.",
+					"WhatsApp pairing window changed before a code could be requested. Wait for the next QR/pairing prompt, then run `/bot pair` again.",
 				);
 				return;
 			}

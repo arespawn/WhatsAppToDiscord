@@ -22,7 +22,7 @@ Table responsibilities:
 - `auth_keys`: serialized Baileys Signal/auth namespaces keyed by logical filename, including 7.2 message secrets. The adapter lists logical IDs for session and secret cleanup without reading their values.
 - `message_store`: TTL-cached message payloads used by edits, polls, pins, original Status key lookups and newsletter sends (also indexed by server ID when resolved)
 
-`CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/setavatar` and `/resetavatar`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
+`CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/contacts avatar set` and `/contacts avatar reset`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
 
 `src/contracts.js` owns settings defaults and normalization. `src/chatLinks.js` accepts object records with webhook `channelId` and optional `threadId`; unsupported legacy channel-string records are ignored. `src/messageStore.js` bounds cached entries and prunes expired/old records.
 
@@ -94,3 +94,7 @@ Never commit or attach real `.env` values, Discord tokens, database passphrases,
 Call settings live under `Calls` in settings. The `callRooms` app-state record maps temporary voice channel IDs to the creating bot ID. Delete only tracked voice rooms with the matching bot overwrite after an interrupted session. Human voice traffic is processed in memory.
 
 The SQLite app-state keys `callGreeting.live` and `callGreeting.reply` hold optional base64 audio overrides. Empty values restore built-ins. `callReplies` holds SHA-256 digests of account and caller identifiers with expiry timestamps. Missed calls and failed voicemail attempts share this cooldown. Expired entries are pruned on the next reply attempt. All use the existing app-state encryption settings. Voicemail PCM is bounded in RAM and sent directly to Discord as a WAV. No local recording, download entry or public download link is created.
+
+## Shared actions
+
+Settings store one optional Discord role ID in `ActionOperatorRole` and an independent `GroupSuspensionAlerts` boolean, enabled by default. Poll and event state, including recent responses and the Discord post type, shares the existing bounded SQLite message store. Message actions can expire before a Discord post disappears. WhatsApp keep and unkeep do not extend local retention. App-state key versions use Baileys' suffixed key IDs in the existing auth table.

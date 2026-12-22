@@ -26,7 +26,7 @@ The official Docker entrypoint starts `src/index.js` directly and relies on the 
 ## WhatsApp startup invariants
 
 - Do not process history-sync batches beyond required push-name updates. WA2DC needs live/offline delivery, not decoded reconnect history.
-- Do not call `groupFetchAllParticipating()` during reconnect or `/resync`. Use live group events and the lightweight participating-group query.
+- Do not call `groupFetchAllParticipating()` during reconnect or `/bot resync`. Use live group events and the lightweight participating-group query.
 - Keep the bounded Baileys logger wrapper. Baileys errors can contain bundled data URLs, stack payloads, or binary structures that must be summarized.
 - Preserve memory probes around socket creation, connection, genuine initial-buffer flushes, and LID migration. They diagnose packaged startup rollback/OOM failures.
 - Fresh sessions default to the Android browser profile for view-once behavior. Pairing-code flows may temporarily select a Chrome profile; changing the profile of a registered session can require clearing WhatsApp auth and pairing again.

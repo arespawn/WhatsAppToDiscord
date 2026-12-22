@@ -46,15 +46,15 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 		"contacts.set",
 		"chats.upsert",
 		"chats.update",
-		"contacts.upsert",
 		"groups.upsert",
 		"groups.update",
 	].forEach((eventName) => {
 		onEvent(eventName, contactUpdater);
 	});
 
-	// Only a contacts.update with both fields explicitly cleared means removal.
-	onEvent("contacts.update", async (contacts = []) => {
+	// Baileys folds a removal into an upsert if both arrived in the same batch.
+	const pendingRemovals = new Set();
+	const updateNames = async (contacts = []) => {
 		for (const contact of contacts) {
 			const id = directUser(contact?.id);
 			if (
@@ -64,22 +64,29 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 				contact.name !== undefined ||
 				contact.notify !== undefined
 			) {
+				for (const changed of pendingRemovals) changed.add(id);
 				contactUpdater([contact]);
 				continue;
 			}
-			const previous = state.contacts[id];
 			delete state.contacts[id];
-			const alias = await localAlias(client, id);
-			// A rename may have arrived while resolving the local PN/LID mapping.
-			if (
-				alias &&
-				state.waClient === client &&
-				!state.contacts[id] &&
-				(!previous || previous === state.contacts[alias])
-			)
-				delete state.contacts[alias];
+			const changed = new Set();
+			pendingRemovals.add(changed);
+			try {
+				const alias = await localAlias(client, id);
+				if (
+					alias &&
+					state.waClient === client &&
+					!changed.has(alias) &&
+					!changed.has(id)
+				)
+					delete state.contacts[alias];
+			} finally {
+				pendingRemovals.delete(changed);
+			}
 		}
-	});
+	};
+	onEvent("contacts.update", updateNames);
+	onEvent("contacts.upsert", updateNames);
 	const suspensions = new Map();
 	function notifySuspension({ id, suspended }) {
 		if (

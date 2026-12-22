@@ -247,3 +247,22 @@ test("an uncertain copy send is never retried and diagnostics stay private", asy
 	assert.doesNotMatch(replies[0].content, /SAVE/);
 	assert.match(replies[0].content, /check WhatsApp/i);
 });
+
+test("group buttons require membership and a group that accepts messages", async (t) => {
+	const group = setup(t, "123-4@g.us");
+	const meta = { id: "123-4@g.us", participants: [] };
+	state.waClient.groupMetadata = async () => meta;
+	const send = () =>
+		group.run("send buttons", { text: "Test", options: "Yes,No" });
+	await send();
+	meta.participants.push({ id: "987@s.whatsapp.net", admin: null });
+	meta.suspended = true;
+	await send();
+	meta.suspended = false;
+	meta.announce = true;
+	await send();
+	assert.equal(group.sent.length, 0);
+	meta.participants[0].admin = "admin";
+	await send();
+	assert.equal(group.sent.length, 1);
+});

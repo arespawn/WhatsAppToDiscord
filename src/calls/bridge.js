@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { PermissionFlagsBits as P } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
-import { directUser } from "../internal/directUser.js";
+import { directUser, localAlias } from "../internal/directUser.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { bridgeAudio, loadVoiceRuntime } from "./audio.js";
@@ -51,24 +51,6 @@ function callManagerSocket(socket) {
 		async migrateSession() {},
 	};
 	return view;
-}
-
-// Only use a local mapping on the receiving socket, never caller or callerPn.
-async function knownCallerAlias(socket, sender) {
-	const store = socket.signalRepository?.lidMapping;
-	try {
-		if (utils.whatsapp.isLidJid(sender)) {
-			const phone = directUser(await store?.getPNForLID?.(sender));
-			return utils.whatsapp.isPhoneJid(phone) ? phone : null;
-		}
-		const lid = directUser(
-			await store?.getLIDForPN?.(sender, { useUSync: false }),
-		);
-		return utils.whatsapp.isLidJid(lid) ? lid : null;
-	} catch {
-		// The sender can still be eligible in its own right.
-		return null;
-	}
 }
 
 let nextSequence = 0;
@@ -232,7 +214,7 @@ export class CallBridge {
 	async resolveOffer(offer, manager, pending) {
 		const sender = directUser(offer.from);
 		if (!sender) return;
-		const alias = await knownCallerAlias(this.socket, sender);
+		const alias = await localAlias(this.socket, sender);
 		const jid = utils.whatsapp.resolveKnownJid(sender, alias);
 		const alt = jid === sender ? alias : sender;
 		if (!allowed(jid, alt) || !eligible() || this.manager !== manager) return;

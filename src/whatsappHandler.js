@@ -4,6 +4,7 @@ import { calls } from "./calls/bridge.js";
 import { createWhatsAppClient, getBaileysVersion } from "./clientFactories.js";
 import groupMetadataCache from "./groupMetadataCache.js";
 import { createGroupRefreshScheduler } from "./groupMetadataRefresh.js";
+import { withPollSecret } from "./pollUtils.js";
 import state from "./state.js";
 import utils from "./utils.js";
 import {
@@ -114,7 +115,9 @@ const connectToWhatsApp = async (retry = 1) => {
 				id: key.id,
 				remoteJid: key.remoteJid,
 			});
-			return stored?.key?.fromMe === key.fromMe ? stored.message : null;
+			return stored?.key?.fromMe === key.fromMe
+				? withPollSecret(stored.message)
+				: null;
 		},
 		browser: currentWhatsAppBrowser,
 	});

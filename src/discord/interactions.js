@@ -4,12 +4,24 @@ import { buildInviteLink } from "../discordPermissions.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { extraCommands } from "./commands/extra.js";
+import { pollInteraction } from "./commands/pollActions.js";
 import {
 	commandHandlers,
 	resolveCommand,
 	slashCommands,
 } from "./commands/registry.js";
 import { CommandContext, CommandResponder } from "./responder.js";
+
+// Discord may omit empty subcommand options. discord.js distinguishes them from [].
+function omitEmptyOptions(option) {
+	if (!option.options) return option;
+	return {
+		...option,
+		options: option.options.length
+			? option.options.map(omitEmptyOptions)
+			: undefined,
+	};
+}
 
 // Discord removes overrides on rename/deletion. A restriction on a single old
 // action cannot safely be copied to every action under the new command.
@@ -24,7 +36,7 @@ async function registerGuildCommands(manager, appId, warn) {
 			!!next &&
 			!command.nsfw &&
 			command.defaultMemberPermissions == null &&
-			command.equals?.(next)
+			(command.equals?.(next) || command.equals?.(omitEmptyOptions(next)))
 		);
 	};
 	if (current.size === planned.size && [...current.values()].every(unchanged))
@@ -177,6 +189,13 @@ function registerInteractions(client, getControlChannel) {
 
 	client.on("interactionCreate", async (interaction) => {
 		try {
+			if (
+				(interaction.isButton() || interaction.isStringSelectMenu?.()) &&
+				interaction.customId?.startsWith("wa-poll:")
+			) {
+				await pollInteraction(interaction);
+				return;
+			}
 			if (interaction.isButton()) {
 				if (interaction.customId?.startsWith("wa-call:")) {
 					await callButton(interaction);

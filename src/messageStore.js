@@ -37,10 +37,13 @@ class MessageStore {
 		}
 	}
 
-	set(message) {
+	set(message, { preserveExpiry = false } = {}) {
 		const cacheKey = buildKey(message?.key);
 		if (!cacheKey || !message) return null;
-		const expiresAt = Date.now() + this.ttlMs;
+		const expiresAt = preserveExpiry
+			? sqliteStore.getMessageStore(cacheKey)?.expiresAt
+			: Date.now() + this.ttlMs;
+		if (expiresAt == null) return null;
 		sqliteStore.writeAndPruneMessage(
 			cacheKey,
 			JSON.stringify(message),

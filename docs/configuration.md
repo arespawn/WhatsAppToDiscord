@@ -130,3 +130,9 @@ Use `/voicemail text` to write your own text. Use `/voicemail greeting` to repla
 The bot posts a WAV file to the linked Discord chat or thread. It stops after five seconds of quiet following speech, ten seconds without speech, hangup or the configured limit, whichever comes first. Silence is discarded. The Discord upload limit can shorten recordings. WA2DC keeps no local copy after delivery or upload failure. Deleting a voicemail in Discord follows Discord's retention policy. Make sure you have permission to collect and share voicemail where you operate.
 
 Use `/voicemail enable enabled:false` to stop automatic pickup. Also set `/voicemail settings reply:off` to stop automatic follow-ups. The same bidirectional routing, direct-chat and whitelist checks apply to all three options.
+
+## WhatsApp actions and group alerts
+
+Only Discord administrators can use new shared-account actions until an administrator assigns a role with `/bot operator` in the control channel. Call operators remain separate. Use `/group alerts` to disable or enable suspension and restoration notices independently. These group notices default to on. See the [command guide](commands.md#whatsapp-actions) for limits and privacy details.
+
+Android logins use UDP for WhatsApp calls and voicemail. Other profiles continue to use WebRTC. Keep the existing login profile when upgrading. A connected relay alone cannot confirm working two-way audio.

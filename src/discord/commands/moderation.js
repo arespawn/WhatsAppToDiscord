@@ -1,5 +1,5 @@
 import { ApplicationCommandOptionType as Type } from "discord.js";
-import { directUser } from "../../internal/directUser.js";
+
 import state from "../../state.js";
 import storage from "../../storage.js";
 import { allowsWhatsAppToDiscord } from "../../whatsapp/routing.js";
@@ -7,6 +7,7 @@ import {
 	actionMessage,
 	actionTarget,
 	administrator,
+	groupMembership,
 	sendAction,
 } from "../actionAccess.js";
 
@@ -106,11 +107,21 @@ function keep(undo) {
 					"Unkeeping your own message may revoke it. Use WhatsApp to review it.",
 				);
 			const content = row.message;
-			const disappearing =
-				content.ephemeralMessage ||
-				row.ephemeralDuration > 0 ||
-				Object.values(content).some(
-					(part) => part?.contextInfo?.expiration > 0,
+			const parts = Object.values(content.ephemeralMessage?.message ?? content);
+			const seconds = Number(
+				row.ephemeralDuration ||
+					parts.find((part) => part?.contextInfo?.expiration > 0)?.contextInfo
+						.expiration,
+			);
+			const disappearing = content.ephemeralMessage || seconds > 0;
+			if (
+				!undo &&
+				seconds > 0 &&
+				Number(row.messageTimestamp) > 0 &&
+				Number(row.messageTimestamp) + seconds <= Date.now() / 1000
+			)
+				return ctx.reply(
+					"This message's disappearing timer has already elapsed.",
 				);
 			if (!disappearing)
 				return ctx.reply(
@@ -123,15 +134,6 @@ function keep(undo) {
 					: "Asked WhatsApp to keep this message.",
 			);
 		},
-	);
-}
-
-function isGroupAdmin(metadata, user) {
-	const mine = new Set([user.id, user.lid].map(directUser).filter(Boolean));
-	return metadata.participants?.some(
-		(p) =>
-			["admin", "superadmin"].includes(p.admin) &&
-			[p.id, p.lid, p.phoneNumber].some((id) => mine.has(directUser(id))),
 	);
 }
 
@@ -149,7 +151,7 @@ function group(description, options, adminOnly, execute) {
 			(await actionTarget(i)) !== jid
 		)
 			return ctx.reply("Check the group link and try again.");
-		if (adminOnly && !isGroupAdmin(metadata, socket.user))
+		if (adminOnly && groupMembership(metadata, socket.user) !== "admin")
 			return ctx.reply("The linked WhatsApp account must be a group admin.");
 		return execute(ctx, jid, socket, metadata);
 	});

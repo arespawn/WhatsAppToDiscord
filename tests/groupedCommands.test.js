@@ -111,6 +111,7 @@ test("Discord command schema contains only groups and valid, unique sibling name
 		}
 	}
 	check(slashCommands, 0);
+	assert.equal(slashCommands.length, 19);
 	assert.ok(slashCommands.some(({ name }) => name === "bot"));
 });
 
@@ -229,4 +230,38 @@ test("failed callbacks omit Discord request bodies and provide a private failure
 	assert.equal(logs.length, 1);
 	assert.doesNotMatch(JSON.stringify(logs), /private-data/u);
 	assert.equal(reply.ephemeral, true);
+});
+
+test("registration recognizes Discord's omitted empty subcommand options", async (t) => {
+	const { ApplicationCommand, ApplicationCommandManager } = await import(
+		"discord.js"
+	);
+	const { register, warnings } = fixture();
+	const current = new Map(
+		slashCommands.map((command) => {
+			const data = JSON.parse(
+				JSON.stringify(
+					ApplicationCommandManager.transformCommand(command),
+					(k, v) => (k === "options" && !v?.length ? undefined : v),
+				),
+			);
+			return [
+				command.name,
+				new ApplicationCommand(
+					{},
+					{ ...data, id: command.name, type: 1, guild_id: "1" },
+				),
+			];
+		}),
+	);
+	const writes = [];
+	const commands = {
+		fetch: async () => current,
+		permissions: { fetch: async () => new Map() },
+		set: async () => writes.push(true),
+	};
+	t.mock.method(utils.discord, "getGuild", async () => ({ commands }));
+	await register();
+	assert.deepEqual(writes, []);
+	assert.deepEqual(warnings, []);
 });

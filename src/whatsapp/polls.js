@@ -180,7 +180,7 @@ async function recordResponse(parent, response, isEvent) {
 
 export async function saveParent(parent, previous) {
 	const content = parentContent(parent);
-	messageStore.set(parent);
+	messageStore.set(parent, { preserveExpiry: true });
 	if (!content || content === previous || !allowsWhatsAppToDiscord()) return;
 	const id = parent.key.id;
 	if (

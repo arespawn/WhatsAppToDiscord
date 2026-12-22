@@ -68,7 +68,7 @@ Usage: `/contacts list query:[search text]`
 
 ### `/poll create`
 
-Create a WhatsApp poll from a linked Discord target. Supply at least two comma-separated options; `select` defaults to one. Polls and vote updates mirror to Discord, but voting happens in WhatsApp. Newsletter polls fall back to a text summary when WhatsApp rejects the interactive payload.
+Create a WhatsApp poll from a linked Discord target. Supply at least two comma-separated options; `select` defaults to one. Use zero to allow any number of choices. Two-way chats get a shared Discord post with live totals and voting controls for authorized users. Newsletter polls fall back to a text summary when WhatsApp rejects the interactive payload.
 
 Usage: `/poll create question:<text> options:<comma-separated choices> select:[count] announcement:[true|false]`
 
@@ -77,6 +77,114 @@ Usage: `/poll create question:<text> options:<comma-separated choices> select:[c
 Set the default expiry for WhatsApp pins created from Discord.
 
 Usage: `/message pin duration duration:<24h|7d|30d>`
+
+## WhatsApp actions
+
+Use these actions in the linked channel or forum thread. Discord administrators and the role set with `/bot operator` can act as the shared WhatsApp account. The actions respect the whitelist and direction settings. Call operators have separate access.
+
+When an action asks for a message, paste its Discord link or ID from the same chat. A post may still be visible after its mapping or WhatsApp payload has expired. Use WhatsApp if the bot cannot verify it. If delivery is uncertain, check the chat before sending again.
+
+### `/bot operator`
+
+In the control channel, administrators can set, check or clear one Discord role for WhatsApp actions. Choose a regular role. Clearing it restores administrator-only access.
+
+Usage: `/bot operator action:<set|show|clear> role:[@role]`
+
+### `/poll vote`
+
+Select options on a mirrored poll. WhatsApp records one shared response for the linked account. Replacing a vote changes that account's previous choice. Use WhatsApp for polls with more than 25 options or unverified choices.
+
+Usage: `/poll vote message:<ID or link>`
+
+### `/poll clear`
+
+Confirm removal of the shared account's vote.
+
+Usage: `/poll clear message:<ID or link>`
+
+### `/poll add`
+
+Add a distinct choice of up to 255 characters to a group poll that allows new options.
+
+Usage: `/poll add message:<ID or link> option:<new choice>`
+
+### `/event respond`
+
+Respond on behalf of the linked account. The event post shows the schedule and response totals. Check WhatsApp for the full attendee list.
+
+Usage: `/event respond message:<ID or link> response:<going|maybe|notGoing>`
+
+### `/message keep`
+
+Ask WhatsApp to keep an eligible disappearing message in the chat for everyone. This leaves local storage limits and Discord pins unchanged.
+
+Usage: `/message keep message:<ID or link> confirm:<true>`
+
+### `/message unkeep`
+
+Allow a disappearing message to expire again. Review the linked account's own messages in WhatsApp because undoing a keep can revoke them.
+
+Usage: `/message unkeep message:<ID or link> confirm:<true>`
+
+### `/location request`
+
+Ask a direct contact to share a location. They choose whether to reply. Shared pins and event locations are visible in the linked channel's history. A live share shows only its initial pin when available.
+
+Usage: `/location request`
+
+### `/send offer`
+
+Send an offer with a code, a link or both. An optional expiry takes a future ISO timestamp with a time zone. The fallback text includes the details. Some WhatsApp for Mac clients hide messages with copy buttons. Choose plain text for broad compatibility. Everyone with linked-channel access can read mirrored offers.
+
+Usage: `/send offer text:<message> format:<interactive|plain> code:[code] link:[URL] expires:[ISO timestamp]`
+
+### `/send copy`
+
+Send text with a copy button or use plain text for Mac compatibility. Avoid posting private codes to shared chats.
+
+Usage: `/send copy text:<message> code:<text to copy> format:<interactive|plain>`
+
+### `/send buttons`
+
+Send 2–10 distinct quick replies, each up to 20 characters. The contact's choice appears in the linked channel.
+
+Usage: `/send buttons text:<message> options:<comma-separated choices>`
+
+### `/send list`
+
+Send a list of 2–10 distinct choices, each up to 20 characters.
+
+Usage: `/send list text:<message> options:<comma-separated choices>`
+
+### `/message reply`
+
+Select a supported quick reply or list choice within 60 seconds. The menu is private. The answer is sent as the linked account. Use WhatsApp for unsupported actions.
+
+Usage: `/message reply message:<ID or link>`
+
+### `/group alerts`
+
+Administrators can switch suspension and restoration notices on or off from the control channel. Alerts default to on for permitted linked groups. Profile and Status settings stay unchanged.
+
+Usage: `/group alerts enabled:<true|false>`
+
+### `/group report`
+
+Report another member's message to the WhatsApp group admins as the linked account. The group must allow member reports.
+
+Usage: `/group report message:<ID or link> confirm:<true>`
+
+### `/group reports`
+
+Privately show counts, dates and available post links for up to 20 reported messages. Reporter identities stay hidden. Requires a Discord administrator and a WhatsApp account that administers this group.
+
+Usage: `/group reports`
+
+### `/group reporting`
+
+Allow or disable member reports for the entire group. Requires the same admin rights as `/group reports`.
+
+Usage: `/group reporting enabled:<true|false> confirm:<true>`
 
 ## Newsletters
 

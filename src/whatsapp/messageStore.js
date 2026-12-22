@@ -1,4 +1,5 @@
-import { directUser } from "../internal/directUser.js";
+import { normalizeMessageContent } from "baileys";
+import { directUser, localAlias } from "../internal/directUser.js";
 import messageStore from "../messageStore.js";
 import {
 	getNewsletterServerIdFromMessage,
@@ -7,6 +8,7 @@ import {
 } from "../newsletterBridge.js";
 import state from "../state.js";
 import utils from "../utils.js";
+import { interactiveMessageTypes } from "./interactive.js";
 
 const toBuffer = (val) => {
 	if (!val) return null;
@@ -112,3 +114,27 @@ export {
 	storeMessage,
 	toBuffer,
 };
+
+// Preserve retry payloads even when an edit or revoke makes the Discord action unsafe.
+export async function invalidateAction(key, edited = false) {
+	if (!key?.id || !key.remoteJid || !state.lastMessages?.[key.id]) return;
+	const chat = utils.whatsapp.formatJid(key.remoteJid);
+	const alias = await localAlias(state.waClient, chat);
+	for (const remoteJid of [chat, alias].filter(Boolean)) {
+		const row = messageStore.get({ remoteJid, id: key.id });
+		if (
+			!row?.message ||
+			row.key?.remoteJid !== remoteJid ||
+			row.key.id !== key.id ||
+			row.wa2dcActionInvalid
+		)
+			continue;
+		const inner = normalizeMessageContent(row.message);
+		if (edited && !interactiveMessageTypes.some((type) => inner?.[type]))
+			continue;
+		messageStore.set(
+			{ ...row, wa2dcActionInvalid: true },
+			{ preserveExpiry: true },
+		);
+	}
+}

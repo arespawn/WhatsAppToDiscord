@@ -73,3 +73,14 @@ test("group alerts mirror transitions once and independently honor direction, li
 	await update(false);
 	assert.equal(notices.length, 2);
 });
+
+test("buffered contact upserts clear both confirmed aliases even if old names differed", async () => {
+	const { events } = fixture();
+	const id = "123@lid",
+		pn = "456@s.whatsapp.net";
+	state.contacts[id] = "Jane";
+	state.contacts[pn] = "Jane Work";
+	await events["contacts.upsert"]([{ id, name: undefined, notify: undefined }]);
+	assert.equal(state.contacts[id], undefined);
+	assert.equal(state.contacts[pn], undefined);
+});

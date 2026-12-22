@@ -183,6 +183,9 @@ test("keeping or reporting requires confirmation, unkeep cannot revoke our messa
 	assert.deepEqual(report.mock.calls[0].arguments, [jid, "M"]);
 	await actions["message keep"].execute(ctx);
 	assert.deepEqual(send.mock.calls[0].arguments[1], { keep: row.key });
+	row.messageTimestamp = 1;
+	await actions["message keep"].execute(ctx);
+	assert.equal(send.mock.callCount(), 1);
 	row.key.fromMe = true;
 	await actions["message unkeep"].execute(ctx);
 	assert.equal(send.mock.callCount(), 1);
@@ -202,4 +205,27 @@ test("only control channel admins can set an operator role, group alerts leave S
 	assert.equal(state.settings.GroupSuspensionAlerts, false);
 	assert.equal(state.settings.MirrorWAStatuses, true);
 	assert.equal(state.settings.ChangeNotifications, false);
+});
+
+test("ambiguous albums, revoked messages and edited choices cannot be acted on", async (t) => {
+	const i = setup();
+	const row = {
+		key: { remoteJid: jid, id: "M", fromMe: false },
+		message: { imageMessage: {} },
+	};
+	t.mock.method(messageStore, "get", () => row);
+	t.mock.method(messageStore, "set", (data) => Object.assign(row, data));
+	state.lastMessages.sibling = messageId;
+	assert.equal(await actionMessage(i, jid, messageId), null);
+	delete state.lastMessages.sibling;
+	const { invalidateAction } = await import("../src/whatsapp/messageStore.js");
+	await invalidateAction(row.key, true);
+	assert.equal(await actionMessage(i, jid, messageId), row);
+	row.message = { listMessage: { title: "old" } };
+	await invalidateAction(row.key, true);
+	assert.equal(await actionMessage(i, jid, messageId), null);
+	delete row.wa2dcActionInvalid;
+	row.message = { conversation: "ok" };
+	await invalidateAction(row.key);
+	assert.equal(await actionMessage(i, jid, messageId), null);
 });

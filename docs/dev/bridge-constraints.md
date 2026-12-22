@@ -103,7 +103,17 @@ Keep newsletter acknowledgement, pending-send and debug state bounded. Track out
 
 Newsletter metadata reads support JSON and the typed desktop MEX document `9779843322044422` for Argo replies. Keep its ordered wire fields paired with that document ID. The subscriber command can read the aggregate count from the same document.
 
+## Shared actions and message updates
+
+Use the active guild, resolved thread or channel, direction and whitelist for every action. Resolve Discord targets from a live message and reciprocal mapping, then fetch the stored parent in that chat or its known phone/LID alias. A participant is never an alternate group ID. Reserve sent IDs before awaiting delivery. Do not retry an uncertain action.
+
+For polls and events, merge fresh responses into the original payload, preserving keys for retries and keeping the last result for each voter or responder. Replays must not cause another post. Discord-created two-way polls use a bot post for controls. Webhook mirrors use slash actions. Hide raw interactive parameters, suppress unwanted mentions and avoid cross-posting structured locations and offers.
+
+Contact removals require both name fields to be explicitly cleared. A partial update is insufficient. Process group suspension notices independently of Status mirroring.
+
 ## Live voice
+
+For Android login profiles, use the UDP dialer in baileys-voip 0.1.3. A connected socket only means the local socket is ready. Wait for active media before starting audio or the voicemail greeting. Abort closes the socket and stale callbacks cannot feed the new session. Keep WebRTC for other profiles. Never choose by caller handset.
 
 One manager owns the call stanza hook for each enabled socket. Suppress duplicate direct call events from the legacy notification path. Validate the target, whitelist, direction and live member access on transitions. Issue room access per button click and close on unexpected membership. Operator authorization controls answering and handover, independently of listener access. Subscribe only to explicitly admitted members and exclude the bridge bot. Opus uses 20 ms packets decoded at 16 kHz mono, with bounded queues feeding 60 ms WhatsApp frames.
 
@@ -115,9 +125,9 @@ The VoIP adapter also exposes `learnIdentity` before the manager emits `incoming
 
 For live direct calls, attach the setup timer and cancellation signal before calling `place` or `accept`. A relay can start before either returns. Bound the wait for the handle separately from the wait for `Active` (30 seconds incoming, 45 outgoing). Hang up a late handle without touching its successor. A consumed offer must never be accepted again.
 
-The live dialer in `src/calls/relayTransport.js` loads the pinned baileys-voip 0.1.2 answer builder and channel lifecycle from the same runtime as the manager. Check their paths and behavior when upgrading. Preserve fingerprint verification, negotiated unordered channel 0, zero retransmits and the 120,000-byte backlog ceiling. Voicemail uses the same instrumented transport as live calls. Log the address family, candidate counts, channel state and selected path for each attempt. Keep addresses and credentials out of logs. Only forward packets from an open channel owned by the current session and socket.
+The WebRTC dialer in `src/calls/relayTransport.js` loads the pinned baileys-voip 0.1.3 answer builder and channel lifecycle from the same runtime as the manager. Check their paths and behavior when upgrading. Preserve fingerprint verification, negotiated unordered channel 0, zero retransmits and the 120,000-byte backlog ceiling. Voicemail uses the same instrumented transport as live calls. Log the address family, candidate counts, channel state and selected path for each attempt. Keep addresses and credentials out of logs. Only forward packets from an open channel owned by the current session and socket.
 
-For live calls in both directions, offer the advertised UDP port first and WhatsApp Web's port 3480 at lower ICE priority on the same relay IP. Offer 3480 only once. The second candidate shares the verified fingerprint and credentials within one peer connection. The [upstream answer builder](https://github.com/WhiskeySockets/Baileys/pull/3079) supplies both candidates. Pass its answer through unchanged. Record the candidate count and a path label only.
+For WebRTC calls in both directions, offer the advertised UDP port first and WhatsApp Web's port 3480 at lower ICE priority on the same relay IP. Offer 3480 only once. The second candidate shares the verified fingerprint and credentials within one peer connection. The [upstream answer builder](https://github.com/WhiskeySockets/Baileys/pull/3079) supplies both candidates. Pass its answer through unchanged. Record the candidate count and a path label only.
 
 Relay setup permits a 10-second attempt and one 8-second retry within the engine's roughly 20-second deadline. Keep the first attempt's close event out of the engine queue. If setup fails with an outgoing handle, request hangup before rejecting the dial and bound that wait. Room deletion and card edits proceed independently. A selected ICE pair or open channel alone cannot start the audio bridge. Wait for the engine's active state.
 

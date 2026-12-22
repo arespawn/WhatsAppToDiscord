@@ -158,10 +158,11 @@ Keep `storage/`, your configuration and rollback backups intact. Older releases 
 
 ### Why did someone answer but hear nothing?
 
-An answered phone can still be waiting for the audio relay. When placing or answering a live call, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
+An answered phone can still be waiting for the audio relay. For Android logins, WA2DC now uses UDP for calls and voicemail. For other login profiles, WA2DC checks the port WhatsApp supplies and the WhatsApp Web port on the same relay if they differ. These checks happen within one call. WA2DC can retry setup once without ringing the phone again. If both attempts time out, the outgoing bridge requests a hangup. If the phone remains connected, end the call there.
 
 Find **WhatsApp call progress** in the log. Match entries by `sequence` and `direction` within one run. Each live call or voicemail relay attempt ends with a `relaySummary` entry. Look at its `transport` fields.
 
+- **Android login.** When `selectedPath` is `udp`, check the received packet count, then look for active media. The WebRTC candidate and ICE fields below apply only to other profiles.
 - **No path selected.** If `answerApplied` is true, `ice` stays at `checking` and `selected` is false, the bridge hasn't found a working network path. A timeout alone cannot identify the cause. Check that the host allows outbound UDP and replies. You normally do not need router port forwarding.
 - **Which path worked?** `remoteCandidates` counts the offered paths. When available, `selectedPath` shows `advertised` for the supplied port or `web` for the alternate port.
 - **Path selected, channel closed during setup.** If `selected` is true but `open` is false, the network checks progressed further. Keep the peer state and last step for troubleshooting. A null selection means the native library could not report it.

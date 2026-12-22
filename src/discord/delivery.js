@@ -13,6 +13,10 @@ import {
 	resolveDiscordMessageIdForWhatsAppId,
 } from "./targets.js";
 
+function deliveryError(message, err) {
+	return message.suppressEmbeds || message.quote?.suppressEmbeds ? {} : { err };
+}
+
 function registerDelivery(
 	client,
 	{
@@ -432,7 +436,7 @@ function registerDelivery(
 			await sendWhatsappMessage(album.message, album.files, album.ids);
 		} catch (err) {
 			state.logger?.error(
-				{ err },
+				deliveryError(album.message, err),
 				"Failed to forward WhatsApp album to Discord",
 			);
 		} finally {
@@ -495,7 +499,7 @@ function registerDelivery(
 				await sendWhatsappMessage(message, message.file ? [message.file] : []);
 		} catch (err) {
 			state.logger?.error(
-				message.suppressEmbeds || message.quote?.suppressEmbeds ? {} : { err },
+				deliveryError(message, err),
 				"Failed to process incoming WhatsApp message",
 			);
 		} finally {

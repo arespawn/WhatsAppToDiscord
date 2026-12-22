@@ -4,7 +4,12 @@ import {
 } from "discord.js";
 import { directUser } from "../../internal/directUser.js";
 import { replyOptions, webLink } from "../../whatsapp/interactive.js";
-import { actionMessage, actionTarget, sendAction } from "../actionAccess.js";
+import {
+	actionMessage,
+	actionTarget,
+	canPostToGroup,
+	sendAction,
+} from "../actionAccess.js";
 
 const unavailable =
 	"This action needs an administrator or operator in an eligible linked chat.";
@@ -32,8 +37,10 @@ const formatOption = {
 	],
 };
 
-async function deliver(jid, content, options) {
+async function deliver(i, jid, content, options) {
 	try {
+		if (jid.endsWith("@g.us") && !(await canPostToGroup(i, jid)))
+			return "The linked account cannot post to this group.";
 		const sent = await sendAction(jid, content, options);
 		if (sent?.key?.id) return "Sent to WhatsApp.";
 	} catch {
@@ -105,7 +112,7 @@ function offerCommand(copy) {
 				format === "plain"
 					? { text: body, linkPreview: null }
 					: { interactive: { body, nativeFlow } };
-			return ctx.reply(await deliver(jid, content));
+			return ctx.reply(await deliver(ctx.interaction, jid, content));
 		},
 	};
 }
@@ -167,7 +174,7 @@ function choiceCommand(list) {
 							})),
 						},
 					};
-			return ctx.reply(await deliver(jid, content));
+			return ctx.reply(await deliver(ctx.interaction, jid, content));
 		},
 	};
 }
@@ -230,7 +237,9 @@ async function reply(ctx) {
 	const current = await actionMessage(click, jid, input);
 	if (!current || JSON.stringify([current.key, current.message]) !== snapshot)
 		return finish(stale);
-	return finish(await deliver(jid, selected.content, { quoted: current }));
+	return finish(
+		await deliver(click, jid, selected.content, { quoted: current }),
+	);
 }
 
 export const interactiveCommands = {
@@ -249,7 +258,9 @@ export const interactiveCommands = {
 				return ctx.reply(
 					"Location requests are available only in direct chats.",
 				);
-			return ctx.reply(await deliver(jid, { requestLocation: true }));
+			return ctx.reply(
+				await deliver(ctx.interaction, jid, { requestLocation: true }),
+			);
 		},
 	},
 	"message reply": {

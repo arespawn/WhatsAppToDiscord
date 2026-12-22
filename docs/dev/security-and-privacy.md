@@ -59,9 +59,9 @@ This mitigation covers the known certificate paths and may reject legitimate sit
 
 ## Authorization
 
-WA2DC intentionally uses Discord's guild, channel, role, and application-command permissions. Keep the control channel private and do not imply per-user authorization exists in WA2DC.
+WA2DC uses Discord's guild, channel, role and application command permissions. Keep the control channel private. Protect existing rules before replacing flat commands with grouped commands. New shared WhatsApp actions require Discord administrator permission or the configured action role. Report listings and report settings also require both Discord and WhatsApp group admin rights. Always return listings privately without reporter identities. Recheck access for each button and selection. Never log Discord request bodies or raw interactive parameters.
 
-Use the same BigInt permission flags for first setup, reauthorization, startup checks, and `/permissions`. Serialize the invite mask as a decimal string. Never request Administrator. Check the bot’s effective server permissions and cached control, linked text, and forum host overrides. Keep the report in the control channel and local logs. An administrator must approve permission changes in Discord.
+Use the same BigInt permission flags for first setup, reauthorization, startup checks, and `/bot permissions`. Serialize the invite mask as a decimal string. Never request Administrator. Check the bot’s effective server permissions and cached control, linked text, and forum host overrides. Keep the report in the control channel and local logs. An administrator must approve permission changes in Discord.
 
 Manage Roles supports private voice room overrides. Move Members enables automatic moves only. Keep group mentions disabled by default on the client and allow them only for explicit bridge metadata or configured thread targets. [Discord permissions](https://docs.discord.com/developers/topics/permissions) and [forum creation](https://docs.discord.com/developers/resources/channel#start-thread-in-forum-or-media-channel) define the required flags.
 

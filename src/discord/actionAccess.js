@@ -79,10 +79,22 @@ export async function actionMessage(i, jid, input) {
 		if (
 			row?.key?.id === wa &&
 			row.key.remoteJid === remoteJid &&
+			!row.wa2dcActionInvalid &&
 			typeof row.key.fromMe === "boolean" &&
 			row.message
-		)
+		) {
+			// Only album-capable posts need the extra scan of the bounded mapping.
+			if (
+				(row.message.imageMessage ||
+					row.message.videoMessage ||
+					live.attachments?.size > 1) &&
+				Object.keys(state.lastMessages).some(
+					(other) => other !== wa && state.lastMessages[other] === id,
+				)
+			)
+				return null;
 			return row;
+		}
 	}
 	return null;
 }
@@ -101,4 +113,29 @@ export async function sendAction(jid, content, options = {}) {
 	}
 	if (sent?.key?.id) messageStore.set(sent);
 	return sent;
+}
+
+export function groupMembership(metadata, user) {
+	const mine = new Set([user.id, user.lid].map(directUser).filter(Boolean));
+	const member = metadata.participants?.find((p) =>
+		[p.id, p.lid, p.phoneNumber].some((id) => mine.has(directUser(id))),
+	);
+	if (!member) return null;
+	return ["admin", "superadmin"].includes(member.admin) ? "admin" : "member";
+}
+
+export async function canPostToGroup(i, jid) {
+	const socket = state.waClient;
+	const metadata = await socket.groupMetadata(jid);
+	if (
+		metadata.id !== jid ||
+		metadata.suspended ||
+		socket !== state.waClient ||
+		(await actionTarget(i)) !== jid
+	)
+		return false;
+	const membership = groupMembership(metadata, socket.user);
+	return (
+		membership === "admin" || (membership === "member" && !metadata.announce)
+	);
 }

@@ -179,8 +179,23 @@ async function recordResponse(parent, response, isEvent) {
 }
 
 export async function saveParent(parent, previous) {
-	const content = parentContent(parent);
 	messageStore.set(parent, { preserveExpiry: true });
+	await emitParentEdit(parent, previous);
+}
+
+// Responses can arrive during profile lookup or the initial webhook request.
+// Serialize the mapping with updates so each change is shown exactly once.
+export function linkParent(key, discordId, postedContent) {
+	return withParent(key.id, async () => {
+		state.lastMessages[key.id] = discordId;
+		state.lastMessages[discordId] = key.id;
+		const parent = await lookupParent(key);
+		if (parent) await emitParentEdit(parent, postedContent);
+	});
+}
+
+async function emitParentEdit(parent, previous) {
+	const content = parentContent(parent);
 	if (!content || content === previous || !allowsWhatsAppToDiscord()) return;
 	const id = parent.key.id;
 	if (

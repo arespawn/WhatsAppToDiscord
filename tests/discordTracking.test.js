@@ -105,6 +105,7 @@ test("a cold Discord cache forwards a verified album deletion exactly once", asy
 		assert.equal(remoteJid, jid);
 		if (id === "expired") return null;
 		return {
+			wa2dcBotPoll: id.startsWith("poll"),
 			key: {
 				fromMe: id !== "inbound",
 				id: id === "wrongId" ? "other" : id,
@@ -122,6 +123,29 @@ test("a cold Discord cache forwards a verified album deletion exactly once", asy
 	await remove();
 	cache.clear();
 	await remove("unknown");
+	Object.assign(state.lastMessages, {
+		poll1: "bot1",
+		bot1: "poll1",
+		poll2: "bot2",
+		bot2: "poll2",
+	});
+	await remove("bot1");
+	assert.deepEqual(events, []);
+	const deleted = [];
+	t.mock.method(utils.discord, "getOrCreateChannel", async () => ({}));
+	t.mock.method(utils.discord, "safeWebhookDelete", async () => {});
+	t.mock.method(utils.discord, "getChannel", async (target) => ({
+		messages: {
+			delete: async (id) => {
+				deleted.push([target, id, state.lastMessages[id]]);
+				await remove(id);
+			},
+		},
+	}));
+	await client.listeners("whatsappDelete")[0]({ id: "poll2", jid });
+	assert.deepEqual(deleted, [["thread", "bot2", undefined]]);
+	assert.deepEqual(events, []);
+
 	state.settings.DeleteMessages = false;
 	await remove();
 	state.settings.DeleteMessages = true;

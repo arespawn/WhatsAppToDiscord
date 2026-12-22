@@ -95,13 +95,18 @@ function keep(undo) {
 					: "Keep this message for everyone in WhatsApp.",
 			),
 		],
-		async (ctx, jid) => {
+		async (ctx, jid, socket) => {
+			if (jid.endsWith("@g.us") && !(await activeGroup(socket, jid)))
+				return ctx.reply(
+					"Check the linked account's group membership and suspension status.",
+				);
 			const row = await actionMessage(
 				ctx.interaction,
 				jid,
 				ctx.getStringOption("message"),
 			);
-			if (!row) return ctx.reply("Choose an available message from this chat.");
+			if (!row || state.waClient !== socket)
+				return ctx.reply("Choose an available message from this chat.");
 			if (undo && row.key.fromMe)
 				return ctx.reply(
 					"Unkeeping your own message may revoke it. Use WhatsApp to review it.",
@@ -137,6 +142,18 @@ function keep(undo) {
 	);
 }
 
+async function activeGroup(socket, jid) {
+	const metadata = await socket.groupMetadata(jid);
+	if (
+		metadata.id !== jid ||
+		metadata.suspended ||
+		socket !== state.waClient ||
+		!groupMembership(metadata, socket.user)
+	)
+		return null;
+	return metadata;
+}
+
 function group(description, options, adminOnly, execute) {
 	return linked(description, options, async (ctx, jid, socket) => {
 		const i = ctx.interaction;
@@ -144,12 +161,8 @@ function group(description, options, adminOnly, execute) {
 			return ctx.reply("Use a linked WhatsApp group.");
 		if (adminOnly && !administrator(i))
 			return ctx.reply("Only Discord administrators can manage reports.");
-		const metadata = await socket.groupMetadata(jid);
-		if (
-			metadata.id !== jid ||
-			socket !== state.waClient ||
-			(await actionTarget(i)) !== jid
-		)
+		const metadata = await activeGroup(socket, jid);
+		if (!metadata || (await actionTarget(i)) !== jid)
 			return ctx.reply("Check the group link and try again.");
 		if (adminOnly && groupMembership(metadata, socket.user) !== "admin")
 			return ctx.reply("The linked WhatsApp account must be a group admin.");

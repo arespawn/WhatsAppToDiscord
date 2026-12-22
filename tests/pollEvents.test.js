@@ -561,3 +561,37 @@ test("the linked account must still be a member of a live group at submit", asyn
 	await command("poll add", { option: "Thursday" });
 	assert.equal(sends.length, 0);
 });
+
+test("an early vote while the webhook is posting is reflected once after mapping", async (t) => {
+	const { emitted, upsert, update } = setup(t, null);
+	state.lastMessages = {};
+	await upsert(parent());
+	assert.equal(emitted.length, 1);
+	const handlers = {};
+	registerDelivery(
+		{
+			on: (name, cb) => {
+				handlers[name] = cb;
+			},
+		},
+		{
+			cacheDiscordMessageLocation: () => {},
+			cacheQuotedWhatsAppMessageLocation: () => {},
+		},
+	);
+	t.mock.method(utils.discord, "getOrCreateChannel", async () => ({
+		channelId: "111",
+	}));
+	const early = vote("Friday", 10);
+	t.mock.method(utils.discord, "safeWebhookSend", async () => {
+		await update(early);
+		assert.equal(emitted.length, 1);
+		return { id: "123" };
+	});
+	await handlers.whatsappMessage(emitted[0]);
+	assert.equal(state.lastMessages.parent, "123");
+	await update(early);
+	assert.equal(emitted.length, 2);
+	assert.equal(emitted[1].isEdit, true);
+	assert.match(emitted[1].content, /Friday — 1 vote/);
+});

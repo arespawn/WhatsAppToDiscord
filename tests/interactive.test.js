@@ -139,6 +139,10 @@ for (const [kind, content, expected] of [
 				/Time\?[\s\S]*Noon/,
 			);
 			const choice = interactive.replyOptions(original).at(-1);
+			assert.deepEqual(
+				interactive.replyOptions(JSON.parse(JSON.stringify(original))).at(-1),
+				choice,
+			);
 			assert.equal(choice.label, "Noon");
 			const response = await wire(choice.content);
 			assert.ok(response[expected]);
@@ -169,7 +173,10 @@ test("legacy reply buttons require response type and cannot carry native actions
 			],
 		},
 	};
-	const response = await wire(interactive.replyOptions(original)[0].content);
+	const decoded = proto.Message.decode(proto.Message.encode(original).finish());
+	const response = await wire(
+		interactive.replyOptions(JSON.parse(JSON.stringify(decoded)))[0].content,
+	);
 	assert.equal(response.buttonsResponseMessage.selectedButtonId, "B");
 	assert.match(
 		interactive.formatInteractiveMessage(

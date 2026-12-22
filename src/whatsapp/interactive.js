@@ -75,7 +75,7 @@ function rowsOf(sections, native) {
 			rows.push({
 				id: native ? row?.id : row?.rowId,
 				label: row?.title,
-				description: row?.description,
+				description: row?.description ?? undefined,
 			});
 	}
 	return rows;
@@ -87,6 +87,7 @@ function choices(message) {
 	const { buttonsMessage, templateMessage, interactiveMessage, listMessage } =
 		message;
 	if (
+		listMessage?.listType === "SINGLE_SELECT" ||
 		listMessage?.listType === proto.Message.ListMessage.ListType.SINGLE_SELECT
 	) {
 		return { kind: "list", items: rowsOf(listMessage.sections, false) };
@@ -98,7 +99,8 @@ function choices(message) {
 			buttons.length <= 10 &&
 			buttons.every(
 				(b) =>
-					b?.type === proto.Message.ButtonsMessage.Button.Type.RESPONSE &&
+					(b?.type === "RESPONSE" ||
+						b?.type === proto.Message.ButtonsMessage.Button.Type.RESPONSE) &&
 					!b.nativeFlowInfo,
 			)
 		) {

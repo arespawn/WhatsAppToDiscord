@@ -327,7 +327,9 @@ function registerForwarding(
 		// an outgoing key in this chat for each item, including album children.
 		const waIdsToDelete = uncached
 			? normalizedWaIds.filter((id) => {
-					const key = messageStore.get({ id, remoteJid: jid })?.key;
+					const stored = messageStore.get({ id, remoteJid: jid });
+					if (stored?.wa2dcBotPoll) return false;
+					const key = stored?.key;
 					return key?.fromMe === true && key.id === id && key.remoteJid === jid;
 				})
 			: normalizedWaIds;

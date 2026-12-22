@@ -226,6 +226,7 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 						id: utils.whatsapp.getId(rawMessage),
 						name,
 						content: pollText,
+						parentKey: rawMessage.key,
 						quote: await utils.whatsapp.getQuote(rawMessage, channelJid),
 						file: null,
 						profilePic: await utils.whatsapp.getProfilePic(

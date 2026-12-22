@@ -2,10 +2,13 @@ import { getDevice } from "baileys";
 import { MessageFlags } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
 import { oneWayAllowsWhatsAppToDiscord } from "../contracts.js";
+import { localAlias } from "../internal/directUser.js";
 import { ExpiringCache } from "../internal/expiringCache.js";
+import messageStore from "../messageStore.js";
 import { normalizeBridgeMessageId } from "../newsletterBridge.js";
 import state from "../state.js";
 import utils from "../utils.js";
+import { linkParent } from "../whatsapp/polls.js";
 import {
 	AnnouncementChannelTypes,
 	DEFAULT_AVATAR_URL,
@@ -314,7 +317,13 @@ function registerDelivery(
 				);
 				messageIdOffset = nextMessageIdOffset;
 				for (const waId of waIdsForChunk) {
-					state.lastMessages[waId] = lastDiscordMessageId;
+					if (message.parentKey?.id === waId)
+						await linkParent(
+							message.parentKey,
+							lastDiscordMessageId,
+							message.content,
+						);
+					else state.lastMessages[waId] = lastDiscordMessageId;
 					recentlySent.set(deliveryKey(message.channelJid, waId), true);
 					cacheQuotedWhatsAppMessageLocation({
 						whatsAppMessageId: waId,
@@ -715,19 +724,41 @@ function registerDelivery(
 			return;
 		}
 
-		const webhook = await utils.discord.getOrCreateChannel(jid);
-		try {
-			await utils.discord.safeWebhookDelete(webhook, messageId, jid);
-		} catch {
+		const stored = messageStore.get({ id, remoteJid: jid });
+		const alias = stored ? null : await localAlias(state.waClient, jid);
+		const row = stored ?? (alias && messageStore.get({ id, remoteJid: alias }));
+		if (row?.wa2dcBotPoll) {
+			const target = resolveChannelIdForJid(jid);
+			if (
+				!target ||
+				state.lastMessages[id] !== messageId ||
+				state.lastMessages[messageId] !== id
+			)
+				return;
+			// Drop the mapping first so the gateway deletion cannot revoke the WhatsApp poll.
+			delete state.lastMessages[id];
+			delete state.lastMessages[messageId];
 			try {
-				await utils.discord.safeWebhookEdit(
-					webhook,
-					messageId,
-					{ content: "Message Deleted" },
-					jid,
-				);
-			} catch (err) {
-				state.logger?.error(err);
+				const channel = await utils.discord.getChannel(target);
+				await channel.messages.delete(messageId);
+			} catch {
+				state.logger?.warn?.("Failed to remove a revoked Discord poll");
+			}
+		} else {
+			const webhook = await utils.discord.getOrCreateChannel(jid);
+			try {
+				await utils.discord.safeWebhookDelete(webhook, messageId, jid);
+			} catch {
+				try {
+					await utils.discord.safeWebhookEdit(
+						webhook,
+						messageId,
+						{ content: "Message Deleted" },
+						jid,
+					);
+				} catch (err) {
+					state.logger?.error(err);
+				}
 			}
 		}
 		delete state.lastMessages[id];

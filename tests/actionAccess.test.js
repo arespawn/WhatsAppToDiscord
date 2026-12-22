@@ -169,16 +169,22 @@ test("keeping or reporting requires confirmation, unkeep cannot revoke our messa
 	const report = t.mock.fn(async () => {});
 	state.waClient.sendMessage = send;
 	state.waClient.groupReportMessageToAdmins = report;
-	state.waClient.groupMetadata = async () => ({
-		id: jid,
-		allowAdminReports: true,
-	});
+	const metadata = { id: jid, allowAdminReports: true, participants: [] };
+	state.waClient.groupMetadata = async () => metadata;
 	for (const name of ["message keep", "group report"])
 		await actions[name].execute(
 			context(i, { message: messageId, confirm: false }),
 		);
 	assert.equal(report.mock.callCount() + send.mock.callCount(), 0);
 	const ctx = context(i, { message: messageId, confirm: true });
+	for (const suspended of [false, true]) {
+		metadata.suspended = suspended;
+		if (suspended) metadata.participants.push({ id: "123@s.whatsapp.net" });
+		for (const name of ["message keep", "message unkeep", "group report"])
+			await actions[name].execute(ctx);
+		assert.equal(report.mock.callCount() + send.mock.callCount(), 0);
+	}
+	metadata.suspended = false;
 	await actions["group report"].execute(ctx);
 	assert.deepEqual(report.mock.calls[0].arguments, [jid, "M"]);
 	await actions["message keep"].execute(ctx);

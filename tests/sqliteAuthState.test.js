@@ -145,3 +145,26 @@ test("SQLite auth rolls back writes when deletion fails and accepts the next bat
 		assert.equal(values.new.toString(), "new");
 	});
 });
+
+test("colliding app-state key IDs retain both versions after reopening SQLite", async () => {
+	const { storeAppStateSyncKey } = await import(
+		"baileys/lib/Utils/app-state.js"
+	);
+	await withTempStorage(async () => {
+		const { state } = await useSQLiteAuthState();
+		for (const n of [1, 2, 2])
+			await storeAppStateSyncKey(state.keys, "//8=", {
+				keyData: Buffer.alloc(32, n),
+			});
+		await storage.close();
+		const reopened = await useSQLiteAuthState();
+		const rows = await reopened.state.keys.get("app-state-sync-key", [
+			"//8=",
+			"//8=.1",
+			"//8=.2",
+		]);
+		assert.deepEqual(Buffer.from(rows["//8="].keyData), Buffer.alloc(32, 2));
+		assert.deepEqual(Buffer.from(rows["//8=.1"].keyData), Buffer.alloc(32, 1));
+		assert.equal(rows["//8=.2"], null);
+	});
+});

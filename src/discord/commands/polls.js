@@ -3,11 +3,18 @@ import messageStore from "../../messageStore.js";
 import { waitForNewsletterAckError } from "../../newsletterBridge.js";
 import state from "../../state.js";
 import utils from "../../utils.js";
+import { withParent } from "../../whatsapp/polls.js";
+import {
+	allowsDiscordToWhatsApp,
+	allowsWhatsAppToDiscord,
+} from "../../whatsapp/routing.js";
+import { sendAction } from "../actionAccess.js";
 import {
 	isNewsletterJid,
 	newsletterAckWaitMsForSentMessage,
 } from "../newsletters.js";
 import { PIN_DURATION_PRESETS } from "../targets.js";
+import { sharedPollPost } from "./pollActions.js";
 
 const pollsCommands = {
 	poll: {
@@ -27,7 +34,7 @@ const pollsCommands = {
 			},
 			{
 				name: "select",
-				description: "How many options can be selected.",
+				description: "How many options can be selected. Use 0 for any number.",
 				type: ApplicationCommandOptionType.Integer,
 				required: false,
 			},
@@ -47,6 +54,12 @@ const pollsCommands = {
 				return;
 			}
 			const normalizedJid = utils.whatsapp.formatJid(jid) || jid;
+			if (
+				!allowsDiscordToWhatsApp() ||
+				!utils.whatsapp.inWhitelist({ key: { remoteJid: normalizedJid } })
+			) {
+				return ctx.reply("Sending to this chat is disabled.");
+			}
 			const question = ctx.getStringOption("question")?.trim();
 			const rawOptions = ctx.getStringOption("options") || "";
 			const values = rawOptions
@@ -63,10 +76,10 @@ const pollsCommands = {
 				);
 				return;
 			}
-			const selectableCount = ctx.getIntegerOption("select") || 1;
-			if (selectableCount < 1 || selectableCount > values.length) {
+			const selectableCount = ctx.getIntegerOption("select") ?? 1;
+			if (selectableCount < 0 || selectableCount > values.length) {
 				await ctx.reply(
-					"Selectable count must be at least 1 and no more than the number of options.",
+					"Selectable count must be at least 0 and no more than the number of options.",
 				);
 				return;
 			}
@@ -146,19 +159,34 @@ const pollsCommands = {
 				}
 				return;
 			}
+			if (values.length > 25 || new Set(values).size !== values.length)
+				return ctx.reply("Choose up to 25 distinct options.");
+			let sent;
 			try {
-				const sent = await state.waClient.sendMessage(
-					normalizedJid,
-					pollPayload,
-				);
-				messageStore.set(sent);
-				await ctx.reply("Poll sent to WhatsApp!");
-			} catch (err) {
-				state.logger?.error({ err }, "Failed to send poll to WhatsApp");
-				await ctx.reply(
-					"Failed to send the poll to WhatsApp. Please try again.",
+				sent = await sendAction(normalizedJid, pollPayload);
+				if (!sent?.key?.id) throw new Error("Missing message ID");
+			} catch {
+				return ctx.reply(
+					"Could not confirm the send. Check WhatsApp before trying again.",
 				);
 			}
+			if (allowsWhatsAppToDiscord()) {
+				try {
+					await withParent(sent.key.id, async () => {
+						const parent = messageStore.get(sent.key) ?? sent;
+						const post = await ctx.channel.send(sharedPollPost(parent));
+						state.lastMessages[post.id] = sent.key.id;
+						state.lastMessages[sent.key.id] = post.id;
+						parent.wa2dcBotPoll = true;
+						messageStore.set(parent);
+					});
+				} catch {
+					return ctx.reply(
+						"Poll sent to WhatsApp, but the Discord post could not be linked.",
+					);
+				}
+			}
+			await ctx.reply("Poll sent to WhatsApp!");
 		},
 	},
 	setpinduration: {
@@ -189,4 +217,5 @@ const pollsCommands = {
 	},
 };
 
+export { pollActions, pollInteraction } from "./pollActions.js";
 export { pollsCommands };

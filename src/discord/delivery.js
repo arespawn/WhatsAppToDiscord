@@ -1,4 +1,5 @@
 import { getDevice } from "baileys";
+import { MessageFlags } from "discord.js";
 import { getChatTargetChannelId } from "../chatLinks.js";
 import { oneWayAllowsWhatsAppToDiscord } from "../contracts.js";
 import { ExpiringCache } from "../internal/expiringCache.js";
@@ -44,9 +45,23 @@ function registerDelivery(
 		let msgContent = "";
 		const files = [];
 		const largeFiles = [];
-		let components = [];
+		const components = [];
 		const normalizedChannelJid =
 			utils.whatsapp.formatJid(message.channelJid) || message.channelJid;
+		const restricted = message.suppressEmbeds || message.quote?.suppressEmbeds;
+		const flags = restricted ? { flags: MessageFlags.SuppressEmbeds } : {};
+		if (message.botPoll && message.isEdit) {
+			const id = state.lastMessages?.[message.id];
+			const target = resolveChannelIdForJid(normalizedChannelJid);
+			if (!id || !target || state.lastMessages[id] !== message.id) return;
+			const channel = await utils.discord.getChannel(target);
+			await channel?.messages.edit(id, {
+				content: message.content.slice(0, 2000),
+				allowedMentions: { parse: [] },
+				flags: MessageFlags.SuppressEmbeds,
+			});
+			return;
+		}
 		const webhook = await utils.discord.getOrCreateChannel(message.channelJid);
 		const linkedTargetChannelId =
 			getChatTargetChannelId(state.chats?.[normalizedChannelJid]) ||
@@ -63,10 +78,12 @@ function registerDelivery(
 			),
 		];
 		const mentionEveryone = message?.discordMentionEveryone === true;
-		const allowedMentions = {
-			parse: mentionEveryone ? ["everyone"] : [],
-			...(mentionIds.length ? { users: mentionIds } : {}),
-		};
+		const allowedMentions = restricted
+			? { parse: [] }
+			: {
+					parse: mentionEveryone ? ["everyone"] : [],
+					...(mentionIds.length ? { users: mentionIds } : {}),
+				};
 		const content = utils.discord.convertWhatsappFormatting(message.content);
 		const quoteContent = message.quote
 			? utils.discord.convertWhatsappFormatting(message.quote.content)
@@ -148,17 +165,6 @@ function registerDelivery(
 			msgContent = `WA2DC: Received ${count} attachment${count === 1 ? "" : "s"} larger than Discord's upload limit. Download link${count === 1 ? "" : "s"} will be posted shortly.`;
 		}
 
-		if (
-			message.isPoll &&
-			Array.isArray(message.pollOptions) &&
-			message.pollOptions.length
-		) {
-			const note =
-				"\n\nPoll voting is only available on WhatsApp. Please vote from your phone.";
-			msgContent = (msgContent || message.content || "Poll") + note;
-			components = [];
-		}
-
 		if (state.settings.WASenderPlatformSuffix) {
 			const idForDevice =
 				typeof messageIds?.[0] === "string" ? messageIds[0] : message?.id;
@@ -190,6 +196,8 @@ function registerDelivery(
 			msgContent = normalization.text;
 		}
 
+		if (message.isPoll || message.isEvent)
+			msgContent = msgContent.slice(0, 2000);
 		if (message.isEdit) {
 			const dcMessageId = state.lastMessages[message.id];
 			if (dcMessageId) {
@@ -197,14 +205,22 @@ function registerDelivery(
 					await utils.discord.safeWebhookEdit(
 						webhook,
 						dcMessageId,
-						{ content: msgContent || null, components, allowedMentions },
+						{
+							content: msgContent || null,
+							components,
+							allowedMentions,
+							...flags,
+						},
 						message.channelJid,
 					);
 					return;
 				} catch (err) {
-					state.logger?.error(err);
+					if (restricted)
+						state.logger?.warn?.("Failed to edit a restricted WhatsApp mirror");
+					else state.logger?.error(err);
 				}
 			}
+			if (message.isPoll || message.isEvent) return;
 			msgContent = `Edited message:\n${msgContent}`;
 			const dcMessage = await utils.discord.safeWebhookSend(
 				webhook,
@@ -214,6 +230,7 @@ function registerDelivery(
 					avatarURL,
 					components,
 					allowedMentions,
+					...flags,
 				},
 				message.channelJid,
 			);
@@ -235,6 +252,7 @@ function registerDelivery(
 						avatarURL,
 						components,
 						allowedMentions,
+						...flags,
 					},
 					message.channelJid,
 				);
@@ -260,6 +278,7 @@ function registerDelivery(
 					avatarURL,
 					components,
 					allowedMentions,
+					...flags,
 				};
 				lastDcMessage = await utils.discord.safeWebhookSend(
 					webhook,
@@ -329,6 +348,7 @@ function registerDelivery(
 
 				if (
 					i === 0 &&
+					!restricted &&
 					AnnouncementChannelTypes.includes(lastDcMessage?.channel?.type) &&
 					state.settings.Publish
 				) {
@@ -421,6 +441,7 @@ function registerDelivery(
 		}
 	};
 
+	const updates = new Map();
 	client.on("whatsappMessage", async (message) => {
 		if (!allowsWhatsAppToDiscord()) {
 			return;
@@ -459,10 +480,22 @@ function registerDelivery(
 				await flushAlbum(key);
 			}
 
-			await sendWhatsappMessage(message, message.file ? [message.file] : []);
+			if (message.isPoll || message.isEvent) {
+				const target = deliveryKey(message.channelJid, id);
+				const next = (updates.get(target) ?? Promise.resolve())
+					.catch(() => {})
+					.then(() => sendWhatsappMessage(message));
+				updates.set(target, next);
+				try {
+					await next;
+				} finally {
+					if (updates.get(target) === next) updates.delete(target);
+				}
+			} else
+				await sendWhatsappMessage(message, message.file ? [message.file] : []);
 		} catch (err) {
 			state.logger?.error(
-				{ err },
+				message.suppressEmbeds || message.quote?.suppressEmbeds ? {} : { err },
 				"Failed to process incoming WhatsApp message",
 			);
 		} finally {

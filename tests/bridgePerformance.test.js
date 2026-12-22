@@ -187,6 +187,7 @@ test("one failed LID lookup does not block the rest after a batch failure", asyn
 
 test("Baileys direct and protocol edits share the original target and malformed edits do not interrupt a batch", async (t) => {
 	const events = {};
+	t.mock.method(messageStore, "get", () => null);
 	const stored = t.mock.method(messageStore, "set", () => {});
 	state.settings.oneWay = "bidirectional";
 	state.startTime = 0;

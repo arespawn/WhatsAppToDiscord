@@ -1,7 +1,7 @@
 import dns from "node:dns";
 import net from "node:net";
 import { prepareWAMessageMedia } from "baileys";
-import * as linkPreview from "link-preview-js";
+import { parse } from "parse5";
 import { Agent } from "undici";
 import { getImageSharp } from "../imageLibs.js";
 import state from "../state.js";
@@ -15,27 +15,6 @@ const EXPLICIT_URL_REGEX = /<?https?:\/\/[^\s>]+>?/i;
 const BARE_URL_REGEX =
 	/(?:^|[\s<])((?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[\w\-./?%&=+#]*)?)(?=$|[\s>)\],.;!?])/i;
 const TRAILING_PUNCTUATION_REGEX = /[)\],.;!?]+$/;
-const resolveLinkPreviewFromContentFn = () => {
-	let moduleExports;
-	if (linkPreview && typeof linkPreview === "object") {
-		for (const [key, value] of Object.entries(linkPreview)) {
-			if (key === "module.exports") {
-				moduleExports = value;
-				break;
-			}
-		}
-	}
-	const candidates = [
-		linkPreview?.getPreviewFromContent,
-		linkPreview?.default?.getPreviewFromContent,
-		moduleExports?.getPreviewFromContent,
-	];
-	return (
-		candidates.find((candidate) => typeof candidate === "function") || null
-	);
-};
-const getPreviewFromContentFn = resolveLinkPreviewFromContentFn();
-
 const normalizeHostname = (hostname = "") =>
 	hostname.replace(/\.$/, "").toLowerCase();
 
@@ -574,9 +553,54 @@ const buildHighQualityThumbnail = async (
 	}
 };
 
+// Parse the bounded response locally. Walk iteratively so nested markup
+// cannot exhaust the JS call stack. Only resolve a thumbnail we can use.
+function readPreview({ url, data, headers }) {
+	if (!data || /^application\/(?!xhtml)/i.test(headers["content-type"] ?? ""))
+		return { url };
+	const stack = [parse(data)];
+	const meta = new Map();
+	let title;
+	const openGraph = [];
+	const linked = [];
+	const inline = [];
+	while (stack.length) {
+		const node = stack.pop();
+		const children = node.childNodes ?? [];
+		for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+		if (node.tagName === "title" && node.parentNode?.tagName === "head") {
+			title ??= children
+				.map((child) => child.value ?? "")
+				.join("")
+				.trim();
+		}
+		if (!["meta", "link", "img"].includes(node.tagName)) continue;
+		const attr = Object.fromEntries(
+			node.attrs.map(({ name, value }) => [name, value.trim()]),
+		);
+		if (node.tagName === "meta" && attr.content) {
+			const key = (attr.property || attr.name)?.toLowerCase();
+			if (key === "og:image") openGraph.push(attr.content);
+			else if (
+				["og:title", "og:description", "description"].includes(key) &&
+				!meta.has(key)
+			)
+				meta.set(key, attr.content);
+		} else if (node.tagName === "link" && attr.rel === "image_src" && attr.href)
+			linked.push(attr.href);
+		else if (node.tagName === "img" && attr.src) inline.push(attr.src);
+	}
+	return {
+		url,
+		title: meta.get("og:title") || title,
+		description: meta.get("description") || meta.get("og:description"),
+		images: [openGraph, linked, inline].find((group) => group.length),
+	};
+}
+
 const buildLinkPreviewInfo = async (text, { uploadImage, logger } = {}) => {
 	const matchedText = extractUrlCandidate(text);
-	if (!matchedText || !getPreviewFromContentFn) {
+	if (!matchedText) {
 		return undefined;
 	}
 	const normalizedUrl = normalizePreviewUrl(matchedText);
@@ -587,15 +611,9 @@ const buildLinkPreviewInfo = async (text, { uploadImage, logger } = {}) => {
 	let preview;
 	try {
 		const response = await fetchPreviewResponse(normalizedUrl);
-		preview = await getPreviewFromContentFn(response, {});
+		preview = readPreview(response);
 	} catch (err) {
-		if (!err?.message?.includes("receive a valid response")) {
-			logger?.warn({ err, url: normalizedUrl }, "Failed to fetch link preview");
-		}
-		return undefined;
-	}
-
-	if (!preview) {
+		logger?.warn({ err, url: normalizedUrl }, "Failed to fetch link preview");
 		return undefined;
 	}
 
@@ -611,20 +629,17 @@ const buildLinkPreviewInfo = async (text, { uploadImage, logger } = {}) => {
 		urlInfo.description = preview.description;
 	}
 
-	const images = Array.isArray(preview.images) ? preview.images : [];
-	const firstImage = images.find((imageUrl) => {
-		if (typeof imageUrl !== "string" || !imageUrl.startsWith("http"))
-			return false;
+	let firstImage;
+	for (const candidate of preview.images ?? []) {
 		try {
-			const url = new URL(imageUrl);
-			if (!["http:", "https:"].includes(url.protocol)) return false;
-			if (isBlockedHostname(url.hostname)) return false;
-			if (isBlockedIp(url.hostname)) return false;
-			return true;
+			firstImage = validatePreviewTargetUrl(
+				new URL(candidate, preview.url).href,
+			).href;
+			break;
 		} catch {
-			return false;
+			// A bad thumbnail must not discard the page title or later candidates.
 		}
-	});
+	}
 	if (firstImage) {
 		urlInfo.originalThumbnailUrl = firstImage;
 		if (typeof uploadImage === "function") {

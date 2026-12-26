@@ -360,9 +360,9 @@ export async function patchBaileys(
 	const { version } = JSON.parse(
 		await fs.readFile(path.join(root, "package.json"), "utf8"),
 	);
-	if (version !== "7.3.0")
+	if (version !== "7.3.1")
 		throw new Error(
-			`Baileys compatibility patch expects 7.3.0, found ${version}`,
+			`Baileys compatibility patch expects 7.3.1, found ${version}`,
 		);
 
 	// Validate all source snippets before the first write. Some replacements

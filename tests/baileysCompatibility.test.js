@@ -372,7 +372,7 @@ test("the complete Baileys compatibility patch validates before writing and appl
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-patch-"));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	const file = (name) => path.join(root, name);
-	fs.writeFileSync(file("package.json"), JSON.stringify({ version: "7.3.0" }));
+	fs.writeFileSync(file("package.json"), JSON.stringify({ version: "7.3.1" }));
 	const originals = new Map();
 	for (const { file: name, before, after } of replacements) {
 		const installed = fs.readFileSync(

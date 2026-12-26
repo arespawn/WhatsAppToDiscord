@@ -443,3 +443,54 @@ test("Local download server supports HTTP range requests", async (t) => {
 		global.fetch = originalFetch;
 	}
 });
+
+test("Link previews resolve safe images against the redirected URL", async (t) => {
+	const html = [
+		"<title>Fallback</title>",
+		'<meta property="og:title" content="Tea &amp; coffee">',
+		'<meta name="Description" content="Menu">',
+		'<meta property="og:image" content="http://localhost/private">',
+		'<meta property="og:image" content="https://user@example.com/secret">',
+		'<meta name="og:image" content="images/cup.png">',
+		'<img src="/other.png">',
+	].join("");
+	const fetch = t.mock.method(globalThis, "fetch", async (url) =>
+		url === "https://example.com/start"
+			? Response.redirect("https://example.com/shop/menu")
+			: new Response(html, { headers: { "content-type": "text/html" } }),
+	);
+	const preview = await utils.discord.generateLinkPreview(
+		"https://example.com/start",
+	);
+	assert.equal(preview["canonical-url"], "https://example.com/shop/menu");
+	assert.equal(preview.title, "Tea & coffee");
+	assert.equal(preview.description, "Menu");
+	assert.equal(
+		preview.originalThumbnailUrl,
+		"https://example.com/shop/images/cup.png",
+	);
+	assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("Link previews fall back to image_src and ordinary page images", async (t) => {
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response('<img src="/photo.jpg">'),
+	);
+	fetch.mock.mockImplementationOnce(
+		async () =>
+			new Response(
+				'<link rel="image_src" href="/cover.jpg"><img src="/photo.jpg">',
+			),
+	);
+	for (const name of ["cover", "photo"]) {
+		const preview = await utils.discord.generateLinkPreview(
+			"https://example.com/",
+		);
+		assert.equal(
+			preview.originalThumbnailUrl,
+			`https://example.com/${name}.jpg`,
+		);
+	}
+});

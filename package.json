@@ -55,8 +55,8 @@
 		"undici6": "npm:undici@6.29.2"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
-		"@yao-pkg/pkg": "6.26.3",
+		"@biomejs/biome": "2.6.12",
+		"@yao-pkg/pkg": "6.27.0",
 		"esbuild": "^0.28.1",
 		"tar": "^8.1.9"
 	},

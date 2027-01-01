@@ -117,7 +117,10 @@ const setupWhatsAppHarness = async ({
 			inWhitelist: (...args) => inWhitelist(...args),
 			sentAfterStart: (...args) => sentAfterStart(...args),
 			isStatusBroadcast: (raw) => raw?.key?.remoteJid === "status@broadcast",
-			getMessage: (raw) => ["conversation", { text: raw.message }],
+			getMessage: (raw) => [
+				"conversation",
+				{ text: raw.message?.conversation ?? raw.message },
+			],
 			getSenderName: async () => "Tester",
 			getContent: async (message) => ({
 				content: message.text,
@@ -184,11 +187,19 @@ const setupWhatsAppHarness = async ({
 			async sendMessage(jid, content, options) {
 				this.sendCalls.push({ jid, content, options });
 				this._sendCounter += 1;
-				const key = { id: `sent-${this._sendCounter}`, remoteJid: jid };
+				const key = {
+					id: `sent-${this._sendCounter}`,
+					remoteJid: jid,
+					fromMe: true,
+				};
 				if (typeof jid === "string" && jid.endsWith("@newsletter")) {
 					key.server_id = `server-${this._sendCounter}`;
 				}
-				return { key };
+				return {
+					key,
+					message: { conversation: content.text ?? "test" },
+					messageTimestamp: Math.floor(Date.now() / 1000),
+				};
 			}
 
 			async newsletterReactMessage(jid, serverId, reaction) {
@@ -278,30 +289,28 @@ test("Baileys retrieves only direction-matched messages from the requested chat 
 	t.after(cleanup);
 	const remoteJid = "555@s.whatsapp.net";
 	const lid = "123@lid";
-	utils.whatsapp.hydrateJidPair = async (jid) =>
-		jid === lid ? [remoteJid, lid] : [jid];
+	fakeClient.signalRepository.lidMapping = {
+		getPNForLID: async (jid) => (jid === lid ? remoteJid : null),
+	};
 	const key = { remoteJid, id: "retry-lookup", fromMe: true };
 	const message = { conversation: "test message" };
-	for (const fromMe of [false, undefined, true]) {
+	const read = async (key) => (await fakeClient.getStoredMessage(key)) ?? null;
+	for (const fromMe of [false, true]) {
+		messageStore.clear();
 		messageStore.set({ key: { ...key, fromMe }, message });
 		assert.deepEqual(
-			await fakeClient.getStoredMessage({ ...key, fromMe: false }),
-			fromMe === false ? message : null,
+			await read({ ...key, fromMe: false }),
+			fromMe ? null : message,
 		);
 		assert.deepEqual(
-			await fakeClient.getStoredMessage({ ...key, remoteJid: lid }),
-			fromMe === true ? message : null,
+			await read({ ...key, remoteJid: lid }),
+			fromMe ? message : null,
 		);
 	}
-	for (const fromMe of [false, undefined]) {
-		assert.equal(await fakeClient.getStoredMessage({ ...key, fromMe }), null);
-	}
+	for (const fromMe of [false, undefined])
+		assert.equal(await read({ ...key, fromMe }), null);
 	assert.equal(
-		await fakeClient.getStoredMessage({
-			...key,
-			remoteJid: "group@g.us",
-			participant: remoteJid,
-		}),
+		await read({ ...key, remoteJid: "group@g.us", participant: remoteJid }),
 		null,
 	);
 });
@@ -346,8 +355,8 @@ test("WhatsApp message emits Discord event", async () => {
 			type: "notify",
 			messages: [
 				{
-					key: { id: "abc", remoteJid: "jid@s.whatsapp.net" },
-					message: "hello world",
+					key: { id: "abc", remoteJid: "jid@s.whatsapp.net", fromMe: false },
+					message: { conversation: "hello world" },
 				},
 			],
 		});
@@ -424,7 +433,7 @@ test("WhatsApp newsletter server-id mapping runs before stale message skip", asy
 						remoteJid: "120363123456789@newsletter",
 						fromMe: true,
 					},
-					message: "newsletter post",
+					message: { conversation: "newsletter post" },
 				},
 			],
 		});
@@ -438,9 +447,10 @@ test("WhatsApp newsletter server-id mapping runs before stale message skip", asy
 		assert.equal(
 			messageStore.get({
 				id: "newsletter-outbound",
+				fromMe: true,
 				remoteJid: "120363123456789@newsletter",
-			}),
-			null,
+			}).message.conversation,
+			"newsletter post",
 		);
 	} finally {
 		messageStore.clear();
@@ -928,6 +938,7 @@ test("Newsletter reactions recover server ids from stored outbound messages afte
 				key: {
 					id: outboundId,
 					remoteJid: jid,
+					fromMe: true,
 				},
 				message: {
 					conversation: content?.text || "",
@@ -3752,15 +3763,28 @@ test("WhatsApp edited messages are flagged as edits", async () => {
 		getMessageType: () => "editedMessage",
 	});
 	try {
-		harness.fakeClient.ev.emit("messages.upsert", {
-			type: "notify",
-			messages: [
-				{
-					key: { id: "edit-id", remoteJid: "jid@s.whatsapp.net" },
-					message: "edited hello",
-				},
-			],
+		const key = {
+			id: "edit-id",
+			remoteJid: "123@s.whatsapp.net",
+			fromMe: false,
+		};
+		state.lastMessages[key.id] = "discord";
+		messageStore.set({
+			key,
+			message: { conversation: "initial" },
+			messageTimestamp: Math.floor(Date.now() / 1000),
 		});
+		await harness.fakeClient.ev.listeners("messages.update")[0]([
+			{
+				key,
+				update: {
+					message: {
+						editedMessage: { message: { conversation: "edited hello" } },
+					},
+					editTimestampMs: Date.now(),
+				},
+			},
+		]);
 		await delay(0);
 		assert.equal(harness.forwarded.messages[0]?.isEdit, true);
 	} finally {
@@ -3783,7 +3807,10 @@ test("mirrored Status reactions use the stored sender or our own key for add and
 		await client.ev.listeners("messages.upsert")[0]({
 			type: "notify",
 			messages: [
-				{ key: { remoteJid: jid, id, participant, fromMe }, message: "story" },
+				{
+					key: { remoteJid: jid, id, participant, fromMe },
+					message: { conversation: "story" },
+				},
 			],
 		});
 		state.lastMessages[`dc-${id}`] = id;
@@ -3829,7 +3856,7 @@ test("status reactions never guess a poster from Discord or bypass routing setti
 			messages: [
 				{
 					key: { remoteJid: jid, id, participant, fromMe: false },
-					message: "story",
+					message: { conversation: "story" },
 				},
 			],
 		});

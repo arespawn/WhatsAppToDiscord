@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { normalizeMessageContent } from "baileys";
 import { directUser, localAlias } from "../internal/directUser.js";
 import messageStore from "../messageStore.js";
@@ -50,29 +51,106 @@ const expandJidVariants = async (jid) => {
 	return Array.from(variants);
 };
 
+export function deleted(key, messageTimestamp) {
+	return (
+		!!key?.id &&
+		!!key.remoteJid &&
+		messageStore.isDeleted(
+			messageTimestamp == null ? key : { ...key, messageTimestamp },
+		)
+	);
+}
+
+// A participant identifies an author, never another chat to search.
 const getStoredMessageWithJidFallback = async (key = {}) => {
-	const formattedRemote = utils.whatsapp.formatJid(key?.remoteJid);
-	const formattedAlt = utils.whatsapp.formatJid(
-		key?.participant || key?.participantAlt || key?.remoteJidAlt,
-	);
-	const [primary, fallback] = await utils.whatsapp.hydrateJidPair(
-		formattedRemote,
-		formattedAlt,
-	);
-	const candidates = new Set(
-		[formattedRemote, formattedAlt, primary, fallback].filter(Boolean),
-	);
-	for (const remote of candidates) {
-		const found = messageStore.get({ ...key, remoteJid: remote });
-		if (found) {
-			if (formattedRemote && remote && formattedRemote !== remote) {
-				utils.whatsapp.migrateLegacyJid(formattedRemote, remote);
-			}
-			return found;
-		}
-	}
-	return null;
+	if (!key?.remoteJid || !key.id) return null;
+	const chat = directUser(key.remoteJid) ?? key.remoteJid;
+	const lookup = (remoteJid) => {
+		const candidate = { remoteJid, id: key.id, fromMe: key.fromMe };
+		const row = messageStore.get(candidate);
+		if (
+			!row?.message ||
+			row.key?.remoteJid !== remoteJid ||
+			(row.key.id !== key.id &&
+				!(
+					isNewsletterJid(remoteJid) &&
+					getNewsletterServerIdFromMessage(row) === key.id
+				)) ||
+			(typeof key.fromMe === "boolean" && row.key.fromMe !== key.fromMe) ||
+			deleted(row.key, row.messageTimestamp)
+		)
+			return null;
+		return row;
+	};
+	const exact = lookup(chat);
+	if (exact) return exact;
+	const alias = await localAlias(state.waClient, chat);
+	return alias ? lookup(alias) : null;
 };
+
+// Match against the stored sender or a verified local mapping. A claimed
+// alternate on an incoming edit cannot grant access to another author's row.
+export async function verifiedOriginal(key) {
+	if (typeof key?.fromMe !== "boolean") return;
+	const row = await getStoredMessageWithJidFallback(key);
+	if (!row) return;
+	if (!key.fromMe && /@(g\.us|broadcast)$/.test(row.key.remoteJid)) {
+		const author = directUser(row.key.participant ?? row.participant);
+		const sender = directUser(key.participant);
+		if (
+			!author ||
+			!sender ||
+			(sender !== author &&
+				sender !== directUser(row.key.participantAlt) &&
+				sender !== (await localAlias(state.waClient, author)))
+		)
+			return;
+	}
+	return row;
+}
+
+const tracked = new WeakSet();
+// Baileys adds to its own cache after sending, even for calls to relayMessage
+// which never produce a bridge upsert. Carry the send start through that await.
+export function trackRetryCache(client) {
+	const manager = client.messageRetryManager;
+	if (!manager?.addRecentMessage || tracked.has(manager)) return;
+	tracked.add(manager);
+	const sends = new AsyncLocalStorage();
+	for (const name of ["sendMessage", "relayMessage"]) {
+		const send = client[name];
+		if (!send) continue;
+		client[name] = function (...args) {
+			return sends.run(sends.getStore() ?? Math.floor(Date.now() / 1000), () =>
+				send.apply(this, args),
+			);
+		};
+	}
+	const read = manager.getRecentMessage;
+	if (read)
+		manager.getRecentMessage = function (remoteJid, id) {
+			const entry = read.call(this, remoteJid, id);
+			if (
+				entry &&
+				deleted(
+					{ remoteJid, id, fromMe: true },
+					Math.floor(entry.timestamp / 1000),
+				)
+			) {
+				this.deleteRecentMessage(remoteJid, id);
+				return;
+			}
+			return entry;
+		};
+	const add = manager.addRecentMessage;
+	manager.addRecentMessage = function (remoteJid, id, ...args) {
+		const key = { remoteJid, id, fromMe: true };
+		const timestamp = sends.getStore() ?? Math.floor(Date.now() / 1000);
+		if (deleted(key, timestamp)) return this.deleteRecentMessage(remoteJid, id);
+		messageStore.trackSent(key, timestamp);
+		return add.call(this, remoteJid, id, ...args);
+	};
+}
 
 const storeMessage = (message) => {
 	if (!message?.key) return;
@@ -86,25 +164,32 @@ const storeMessage = (message) => {
 						message.key.participant || message.key.participantAlt,
 					),
 	};
-	const normalizedMessage = { ...message, key: normalizedKey };
-	messageStore.set(normalizedMessage);
-
-	const serverId = normalizeBridgeMessageId(
-		getNewsletterServerIdFromMessage(normalizedMessage),
-	);
 	if (
-		isNewsletterJid(normalizedKey.remoteJid || "") &&
-		serverId &&
-		serverId !== normalizedKey.id
-	) {
-		messageStore.set({
-			...normalizedMessage,
-			key: {
-				...normalizedKey,
-				id: serverId,
-			},
-		});
+		!normalizedKey.id ||
+		!normalizedKey.remoteJid ||
+		deleted(normalizedKey, message.messageTimestamp)
+	)
+		return;
+	const serverId = normalizeBridgeMessageId(
+		getNewsletterServerIdFromMessage(message),
+	);
+	if (serverId && isNewsletterJid(normalizedKey.remoteJid))
+		normalizedKey.server_id = serverId;
+	// The store indexes newsletter aliases alongside one immutable original.
+	const previous = messageStore.get(normalizedKey);
+	if (previous?.message) {
+		if (
+			serverId &&
+			isNewsletterJid(normalizedKey.remoteJid) &&
+			previous.key.server_id !== serverId
+		)
+			messageStore.set(
+				{ ...previous, key: { ...previous.key, server_id: serverId } },
+				{ preserveExpiry: true },
+			);
+		return previous;
 	}
+	messageStore.set({ ...message, key: normalizedKey });
 };
 
 export {
@@ -115,26 +200,15 @@ export {
 	toBuffer,
 };
 
-// Preserve retry payloads even when an edit or revoke makes the Discord action unsafe.
+// A choice edited on WhatsApp cannot safely be submitted from the old Discord card.
 export async function invalidateAction(key, edited = false) {
-	if (!key?.id || !key.remoteJid || !state.lastMessages?.[key.id]) return;
-	const chat = utils.whatsapp.formatJid(key.remoteJid);
-	const alias = await localAlias(state.waClient, chat);
-	for (const remoteJid of [chat, alias].filter(Boolean)) {
-		const row = messageStore.get({ remoteJid, id: key.id });
-		if (
-			!row?.message ||
-			row.key?.remoteJid !== remoteJid ||
-			row.key.id !== key.id ||
-			row.wa2dcActionInvalid
-		)
-			continue;
-		const inner = normalizeMessageContent(row.message);
-		if (edited && !interactiveMessageTypes.some((type) => inner?.[type]))
-			continue;
-		messageStore.set(
-			{ ...row, wa2dcActionInvalid: true },
-			{ preserveExpiry: true },
-		);
-	}
+	const row = await verifiedOriginal(key);
+	if (!row || row.wa2dcActionInvalid || deleted(row.key, row.messageTimestamp))
+		return;
+	const inner = normalizeMessageContent(row.message);
+	if (edited && !interactiveMessageTypes.some((type) => inner?.[type])) return;
+	messageStore.set(
+		{ ...row, wa2dcActionInvalid: true },
+		{ preserveExpiry: true },
+	);
 }

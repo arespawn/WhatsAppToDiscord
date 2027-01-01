@@ -7,6 +7,8 @@ import state from "../src/state.js";
 import { sendMediaAlbumToWhatsApp } from "../src/whatsapp/albums.js";
 
 function fixture(t, upload) {
+	t.mock.method(store, "get", () => null);
+	t.mock.method(store, "isDeleted", () => false);
 	t.mock.method(store, "set", () => {});
 	const snapshot = {
 		lastMessages: state.lastMessages,

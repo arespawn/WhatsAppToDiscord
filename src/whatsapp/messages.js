@@ -1,3 +1,5 @@
+import { normalizeMessageContent } from "baileys";
+import { getFutureProofMessage } from "baileys/lib/Utils/future-proof-message.js";
 import { AttachmentBuilder } from "discord.js";
 import QRCode from "qrcode";
 import { localAlias } from "../internal/directUser.js";
@@ -19,6 +21,60 @@ import {
 	WHATSAPP_MENTION_ALL_REGEX,
 } from "./mentions.js";
 import { profilePicture } from "./profilePictures.js";
+
+const supported = [
+	"conversation",
+	"extendedTextMessage",
+	"imageMessage",
+	"videoMessage",
+	"audioMessage",
+	"documentMessage",
+	"stickerMessage",
+	"pollCreationMessage",
+	"pollCreationMessageV2",
+	"pollCreationMessageV3",
+	"pollCreationMessageV4",
+	"pollCreationMessageV5",
+	"pollCreationMessageV6",
+	"eventMessage",
+	...interactiveMessageTypes,
+	"pollUpdateMessage",
+	"pollResultSnapshotMessage",
+	"pinInChatMessage",
+];
+
+// Inspect wrappers before normalization removes the edit or view-once marker.
+// Match Baileys' five-wrapper bound, including malformed and empty envelopes.
+export function messageParts(message) {
+	let cursor = message;
+	let viewOnce;
+	let edit;
+	for (let depth = 0; depth < 5; depth++) {
+		const wrapper = getFutureProofMessage(cursor);
+		if (!wrapper) break;
+		if (cursor.pollCreationOptionImageMessage) return {};
+		if (cursor.editedMessage) edit = cursor.editedMessage;
+		viewOnce ??= Object.keys(cursor).find(isWhatsAppViewOnceMessageType);
+		if (!wrapper.message) break;
+		cursor = wrapper.message;
+	}
+	const protocol = edit?.message?.protocolMessage;
+	const body =
+		normalizeMessageContent(protocol?.editedMessage ?? message) ??
+		(message?.pollCreationMessageV4?.options ? message : undefined);
+	const inner = supported.find(
+		(field) => body?.[field] != null && Object.hasOwn(body, field),
+	);
+	const value = inner ? body[inner] : undefined;
+	if (value?.viewOnce) viewOnce ??= "viewOnceMessage";
+	return {
+		type: edit ? "editedMessage" : inner && (viewOnce ?? inner),
+		inner,
+		value,
+		edit,
+		protocol,
+	};
+}
 
 const restrictedQuote = (type) =>
 	type === "eventMessage" || interactiveMessageTypes.includes(type);
@@ -127,7 +183,7 @@ const createMessages = (discord) => {
 				return null;
 			};
 
-			if (!qMsg) {
+			if (!qMsg || stored?.wa2dcEdit) {
 				let content = "";
 				let suppressEmbeds = false;
 				if (stored) {
@@ -206,26 +262,11 @@ const createMessages = (discord) => {
 
 			return quote;
 		},
-		getMessage(rawMsg, msgType) {
-			if (msgType === "documentWithCaptionMessage") {
-				const interactive =
-					rawMsg.message[msgType]?.message?.interactiveMessage;
-				if (interactive) return ["interactiveMessage", interactive];
-				return [
-					"documentMessage",
-					rawMsg.message[msgType].message.documentMessage,
-				];
-			} else if (isWhatsAppViewOnceMessageType(msgType)) {
-				const nMsgType = this.getMessageType(rawMsg.message[msgType]);
-				return [nMsgType, rawMsg.message[msgType].message[nMsgType]];
-			} else if (msgType === "editedMessage") {
-				// Baileys can fold a messages.update directly into a queued upsert.
-				const body = rawMsg.message.editedMessage?.message;
-				const edited = body?.protocolMessage?.editedMessage ?? body;
-				const type = this.getMessageType({ message: edited });
-				return [type, edited?.[type]];
-			}
-			return [msgType, rawMsg.message[msgType]];
+		getMessage(rawMsg) {
+			const { inner, value } = messageParts(
+				rawMsg?.wa2dcEdit ?? rawMsg?.message,
+			);
+			return [inner, value];
 		},
 		getFilename(msg, msgType) {
 			if (msgType === "audioMessage") {
@@ -260,31 +301,7 @@ const createMessages = (discord) => {
 			);
 		},
 		getMessageType(rawMsg) {
-			return [
-				"conversation",
-				"extendedTextMessage",
-				"imageMessage",
-				"videoMessage",
-				"audioMessage",
-				"documentMessage",
-				"documentWithCaptionMessage",
-				"viewOnceMessage",
-				"viewOnceMessageV2",
-				"viewOnceMessageV2Extension",
-				"stickerMessage",
-				"editedMessage",
-				"pollCreationMessage",
-				"pollCreationMessageV2",
-				"pollCreationMessageV3",
-				"pollCreationMessageV4",
-				"pollCreationMessageV5",
-				"pollCreationMessageV6",
-				"eventMessage",
-				...interactiveMessageTypes,
-				"pollUpdateMessage",
-				"pollResultSnapshotMessage",
-				"pinInChatMessage",
-			].find((el) => Object.hasOwn(rawMsg.message || {}, el));
+			return messageParts(rawMsg?.wa2dcEdit ?? rawMsg?.message).type;
 		},
 		async getProfilePic(rawMsg, senderJid, client = state.waClient) {
 			const jid =
@@ -296,7 +313,7 @@ const createMessages = (discord) => {
 		},
 		getId(rawMsg) {
 			return (
-				rawMsg?.message?.editedMessage?.message?.protocolMessage?.key?.id ||
+				messageParts(rawMsg?.message).protocol?.key?.id ||
 				rawMsg?.key?.server_id ||
 				rawMsg?.key?.serverId ||
 				rawMsg?.key?.newsletterServerId ||
@@ -688,22 +705,10 @@ const createMessages = (discord) => {
 
 				if (typeof mappedWaId !== "string" || !mappedWaId) return null;
 
-				const candidates = new Set([normalizedChatJid]);
-				try {
-					const [primary, alternate] =
-						await this.hydrateJidPair(normalizedChatJid);
-					[primary, alternate]
-						.map((entry) => this.formatJid(entry))
-						.forEach((entry) => {
-							if (entry) candidates.add(entry);
-						});
-				} catch (err) {
-					state.logger?.debug?.(
-						{ err },
-						"Failed to hydrate JID candidates while creating quote message",
-					);
-				}
-
+				const candidates = [
+					normalizedChatJid,
+					await localAlias(state.waClient, normalizedChatJid),
+				].filter(Boolean);
 				let storedMessage = null;
 				for (const remoteJid of candidates) {
 					storedMessage = messageStore.get({ remoteJid, id: mappedWaId });

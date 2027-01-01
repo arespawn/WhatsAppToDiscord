@@ -27,13 +27,14 @@ import {
 	normalizeRegularImageSendContentForWhatsApp,
 	WHATSAPP_MEDIA_ALBUM_MAX_ITEMS,
 } from "./images.js";
-import { storeMessage } from "./messageStore.js";
+import { saveSentMessage } from "./messageStore.js";
 import {
 	clearFailedNewsletterMapping,
 	mapDiscordMessageToWhatsAppMessage,
 	summarizeNewsletterContentForDebug,
 	summarizeNewsletterMediaMessageForDebug,
 } from "./newsletterMapping.js";
+import { canFallbackAfterSend } from "./reconnect.js";
 import {
 	allowsDiscordToWhatsApp,
 	buildSendOptionsForJid,
@@ -59,7 +60,7 @@ const normalizeStickerSendContentForWhatsApp =
 		fetchBuffer: (...args) => utils.requests.fetchPublicBuffer(...args),
 	});
 
-function registerOutgoingMessages({ client, onEvent }) {
+function registerOutgoingMessages({ client, onEvent, deliveryWarnings }) {
 	onEvent("discordMessage", async ({ jid, message, forwardContext }) => {
 		if (!allowsDiscordToWhatsApp()) {
 			return;
@@ -67,6 +68,7 @@ function registerOutgoingMessages({ client, onEvent }) {
 
 		const targetJid = normalizeSendJid(jid);
 		const newsletterChat = isNewsletterJid(targetJid);
+		const reserve = deliveryWarnings?.forPost(message, targetJid);
 		const isForwardedFromDiscord = Boolean(forwardContext?.isForwarded);
 		const hasReplyReference =
 			!isForwardedFromDiscord && isDiscordReplyReference(message);
@@ -288,9 +290,15 @@ function registerOutgoingMessages({ client, onEvent }) {
 		text = mentionResolution.text;
 		const mentionJids = mentionResolution.mentionJids;
 		const mentionAll = mentionResolution.mentionAll;
-		const sendTrackedMessage = async (
+		const reportLocalFailure = () => {
+			state.logger?.warn?.(
+				"Could not finish tracking a submitted WhatsApp message",
+			);
+			return null;
+		};
+		const trackSubmission = async (
 			content,
-			sendOptions,
+			sentMessage,
 			{
 				ackContext = "Newsletter send",
 				notifyAckFailure = false,
@@ -299,24 +307,6 @@ function registerOutgoingMessages({ client, onEvent }) {
 				watchNewsletterAck = false,
 			} = {},
 		) => {
-			if (newsletterChat) {
-				noteNewsletterMessageDebug({
-					discordMessageId: message.id,
-					jid: targetJid,
-					operation: ackContext,
-					phase: "attempt",
-					details: {
-						...summarizeNewsletterContentForDebug(content),
-						hasQuoted: Boolean(sendOptions?.quoted),
-					},
-				});
-				await ensureNewsletterLiveUpdatesSubscription(client, targetJid);
-			}
-			const sentMessage = await client.sendMessage(
-				targetJid,
-				content,
-				sendOptions,
-			);
 			const outboundId = normalizeBridgeMessageId(sentMessage?.key?.id);
 			const mediaDebug = newsletterChat
 				? summarizeNewsletterMediaMessageForDebug(sentMessage?.message)
@@ -357,7 +347,6 @@ function registerOutgoingMessages({ client, onEvent }) {
 					},
 				});
 			}
-			storeMessage(sentMessage);
 			const shouldTrackNewsletterAck = newsletterChat && forceNewsletterAck;
 			const notifyNewsletterAckFailure = async (ackErrorCode) => {
 				clearFailedNewsletterMapping({
@@ -407,7 +396,7 @@ function registerOutgoingMessages({ client, onEvent }) {
 						);
 						if (!ackErrorCode) return;
 						await notifyNewsletterAckFailure(ackErrorCode);
-					})();
+					})().catch(reportLocalFailure);
 				}
 				return { sentMessage, ackErrorCode: null };
 			}
@@ -423,7 +412,9 @@ function registerOutgoingMessages({ client, onEvent }) {
 						discordMessageId: message.id,
 						jid: targetJid,
 						operation: ackContext,
-						phase: "ack_ok",
+						phase: getNewsletterServerIdFromMessage(sentMessage)
+							? "ack_ok"
+							: "ack_unconfirmed",
 						details: {
 							outboundId: normalizeBridgeMessageId(sentMessage?.key?.id),
 							serverId: normalizeBridgeMessageId(
@@ -438,9 +429,35 @@ function registerOutgoingMessages({ client, onEvent }) {
 				await notifyNewsletterAckFailure(ackErrorCode);
 				return ackErrorCode;
 			};
-			const acknowledgment = checkAck();
+			const acknowledgment = checkAck().catch(reportLocalFailure);
 			if (deferAck) return { sentMessage, acknowledgment };
 			return { sentMessage, ackErrorCode: await acknowledgment };
+		};
+		const sendTrackedMessage = async (content, sendOptions, tracking = {}) => {
+			if (newsletterChat) {
+				noteNewsletterMessageDebug({
+					discordMessageId: message.id,
+					jid: targetJid,
+					operation: tracking.ackContext ?? "Newsletter send",
+					phase: "attempt",
+					details: {
+						...summarizeNewsletterContentForDebug(content),
+						hasQuoted: Boolean(sendOptions?.quoted),
+					},
+				});
+				await ensureNewsletterLiveUpdatesSubscription(client, targetJid);
+			}
+			const sentMessage = await client.sendMessage(
+				targetJid,
+				content,
+				reserve ? { ...sendOptions, messageId: reserve() } : sendOptions,
+			);
+			if (state.waClient !== client) return { sentMessage };
+			saveSentMessage(sentMessage);
+			return trackSubmission(content, sentMessage, tracking).catch(() => {
+				reportLocalFailure();
+				return { sentMessage };
+			});
 		};
 
 		if (state.settings.UploadAttachments && attachmentsToSend.length > 0) {
@@ -521,6 +538,7 @@ function registerOutgoingMessages({ client, onEvent }) {
 					WHATSAPP_MEDIA_ALBUM_MAX_ITEMS,
 				).entries()) {
 					const albumResult = await sendMediaAlbumToWhatsApp({
+						reserve,
 						client,
 						jid: targetJid,
 						discordMessageId: message.id,
@@ -588,8 +606,8 @@ function registerOutgoingMessages({ client, onEvent }) {
 				});
 			}
 
-			let first = true;
 			let sentAnyAttachment = false;
+			let uncertain = false;
 			let attemptedAttachmentSends = 0;
 			const groupNewsletterMedia =
 				newsletterChat &&
@@ -601,7 +619,7 @@ function registerOutgoingMessages({ client, onEvent }) {
 				attachment: preparedFile,
 				content: doc,
 			} of preparedAttachments) {
-				attemptedAttachmentSends += 1;
+				const first = attemptedAttachmentSends++ === 0;
 				if (first) {
 					if (
 						!sentStandaloneStickerText &&
@@ -636,6 +654,13 @@ function registerOutgoingMessages({ client, onEvent }) {
 						sentAnyAttachment = true;
 					}
 				} catch (err) {
+					if (!canFallbackAfterSend(err)) {
+						uncertain = true;
+						state.logger?.warn?.(
+							"Attachment delivery is unknown. Skipping link fallback.",
+						);
+						continue;
+					}
 					state.logger?.error(err);
 					noteNewsletterMessageDebug({
 						discordMessageId: message.id,
@@ -654,11 +679,9 @@ function registerOutgoingMessages({ client, onEvent }) {
 						},
 					});
 				}
-				if (first) {
-					first = false;
-				}
 			}
 			if (
+				uncertain ||
 				sentAnyAttachment ||
 				(await Promise.all(pendingAcks)).some((code) => !code)
 			) {

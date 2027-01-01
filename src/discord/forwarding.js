@@ -379,15 +379,7 @@ function registerForwarding(
 			return;
 		}
 		const newsletterChat = isNewsletterJid(jid);
-		const isBotUser = user?.id === state.dcClient?.user?.id;
-		if (
-			isBotUser &&
-			reaction.emoji?.name === "☑️" &&
-			(reaction.message.webhookId != null ||
-				deliveredMessages.has(reaction.message.id))
-		) {
-			return;
-		}
+		if (user?.id && user.id === state.dcClient?.user?.id) return;
 		let messageId =
 			normalizeBridgeMessageId(state.lastMessages?.[reaction.message.id]) ||
 			collectMappedWhatsAppIdsForDiscordMessage(reaction.message.id)[0] ||
@@ -423,9 +415,6 @@ function registerForwarding(
 				? `Couldn't ${action} the reaction because the newsletter server message ID is still unavailable.`
 				: `Couldn't ${action} the reaction. You can only react to last ${state.settings.lastMessageStorage} messages.`;
 			await reaction.message.channel.send(reason);
-			return;
-		}
-		if (isBotUser) {
 			return;
 		}
 		const selfJid =

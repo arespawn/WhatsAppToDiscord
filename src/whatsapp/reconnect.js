@@ -50,3 +50,13 @@ export function isLocalStorageFailure(error) {
 }
 
 export { getBaileysStatusCode, shouldResetPartialWhatsAppAuth };
+
+// Only an explicit refusal or a failed preparation makes a second post safe.
+// Timeouts, broken connections and unclassified errors leave delivery unknown.
+export function canFallbackAfterSend(error) {
+	const code = getBaileysStatusCode(error);
+	return (
+		[400, 403, 404, 405, 413, 415, 422].includes(code) ||
+		error?.message === "Media upload failed on all hosts"
+	);
+}

@@ -7,6 +7,7 @@ import {
 	isNewsletterJid,
 	normalizeBridgeMessageId,
 } from "../newsletterBridge.js";
+import { expiration, week } from "../persistence/messageCodec.js";
 import state from "../state.js";
 import utils from "../utils.js";
 import { interactiveMessageTypes } from "./interactive.js";
@@ -131,13 +132,19 @@ export function trackRetryCache(client) {
 	if (read)
 		manager.getRecentMessage = function (remoteJid, id) {
 			const entry = read.call(this, remoteJid, id);
-			if (
-				entry &&
-				deleted(
-					{ remoteJid, id, fromMe: true },
-					Math.floor(entry.timestamp / 1000),
-				)
-			) {
+			if (!entry) return;
+			const key = { remoteJid, id, fromMe: true };
+			const timestamp = Math.floor(entry.timestamp / 1000);
+			const deadline = expiration(
+				{
+					key,
+					message: entry.message,
+					messageTimestamp: timestamp,
+					groupStatus: entry.groupStatus,
+				},
+				messageStore.retryExpiry(key),
+			);
+			if (deleted(key, timestamp) || deadline <= Date.now()) {
 				this.deleteRecentMessage(remoteJid, id);
 				return;
 			}
@@ -148,7 +155,20 @@ export function trackRetryCache(client) {
 		const key = { remoteJid, id, fromMe: true };
 		const timestamp = sends.getStore() ?? Math.floor(Date.now() / 1000);
 		if (deleted(key, timestamp)) return this.deleteRecentMessage(remoteJid, id);
-		messageStore.trackSent(key, timestamp);
+		const deadline = expiration(
+			{
+				key,
+				message: args[0],
+				messageTimestamp: timestamp,
+				groupStatus: args[1]?.groupStatus,
+			},
+			messageStore.retryExpiry(key),
+		);
+		messageStore.trackSent(key, timestamp, deadline);
+		// This cache has no requester argument. Force Status retries through
+		// the socket's audience-checked getMessage callback.
+		if (remoteJid === "status@broadcast" || deadline <= Date.now())
+			return this.deleteRecentMessage(remoteJid, id);
 		return add.call(this, remoteJid, id, ...args);
 	};
 }
@@ -179,19 +199,35 @@ const storeMessage = (message) => {
 	// The store indexes newsletter aliases alongside one immutable original.
 	const previous = messageStore.get(normalizedKey);
 	if (previous?.message) {
-		if (
+		const deadline = expiration(message, Date.now() + week);
+		const addAlias =
 			serverId &&
 			isNewsletterJid(normalizedKey.remoteJid) &&
-			previous.key.server_id !== serverId
-		)
-			messageStore.set(
-				{ ...previous, key: { ...previous.key, server_id: serverId } },
-				{ preserveExpiry: true },
+			previous.key.server_id !== serverId;
+		if (addAlias || deadline < messageStore.retryExpiry(normalizedKey))
+			return messageStore.set(
+				addAlias
+					? { ...previous, key: { ...previous.key, server_id: serverId } }
+					: previous,
+				{ preserveExpiry: true, deadline },
 			);
 		return previous;
 	}
-	messageStore.set({ ...message, key: normalizedKey });
+	return messageStore.set({ ...message, key: normalizedKey });
 };
+
+// The transport already submitted this message. A local failure must never
+// turn into a second send, even if the caller has a media or poll fallback.
+export function saveSentMessage(message) {
+	try {
+		if (storeMessage(message) !== null) return;
+	} catch {
+		// Avoid logging message bodies or storage errors containing payloads.
+	}
+	state.logger?.warn?.(
+		"Could not cache a submitted WhatsApp message for retries",
+	);
+}
 
 export {
 	expandJidVariants,

@@ -18,6 +18,12 @@ For a single Discord delete after restart or cache eviction, use the gateway eve
 
 For Baileys retries, return a stored payload only when the requested and stored keys both identify an outgoing message. Look it up in the requested chat or its mapped PN/LID alias. Baileys gates resend on fromMe. Outbound Status retries also need a verified audience. Its shared lookup also serves incoming message secrets, so require an explicit direction matching the stored key for either direction.
 
+Enable Baileys’ distribution mismatch detection. Invalidate the affected group and any pending metadata read. Let Baileys bypass membership and device caches on its next eligible send, paced per group. Never repost the triggering message or start a second refresh from the mismatch event.
+
+Reserve WhatsApp IDs before submission, including the album parent and each child. Only an explicit outgoing `WAMessageStatus.ERROR` can trigger ⚠️ on a direct or group source post. Check the socket, account, chat or verified alias, direction, whitelist and unique live channel or thread link. Fetch the exact source again and deduplicate by post before waiting for Discord. Ignore the bot’s own reaction events. Missing permissions remain a private diagnostic.
+
+Keep local storage, ACK tracking and Discord replies outside the transport failure path. Only use attachment or newsletter poll fallbacks for a definite preparation failure or refusal. Treat unknown outcomes as potentially sent. Save missed-call text and voice originals even when a self-upsert never arrives.
+
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 
 Baileys can deliver an edit inside a protocol message, directly inside a buffered upsert, or as a separate update for a mapped message. Use the original target ID and the same routing and echo checks. Skip incomplete edits without interrupting the rest of the batch. Keep the original stored payload for retries and message secrets when applying a mapped edit.

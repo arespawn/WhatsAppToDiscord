@@ -45,7 +45,12 @@ import { allowsWhatsAppToDiscord, normalizeSendJid } from "./routing.js";
 
 const isPinInChatMessage = (message = {}) => !!message?.pinInChatMessage;
 
-function registerIncomingMessages({ client, onEvent, echoes }) {
+function registerIncomingMessages({
+	client,
+	onEvent,
+	echoes,
+	deliveryWarnings,
+}) {
 	trackRetryCache(client);
 	// Baileys emits history, upserts and updates in order but does not await
 	// listeners. Keep their order across batches, even when alias lookups yield.
@@ -644,6 +649,12 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 			const revoke = revokeKey(key, update);
 			if (revoke) return notifyDelete(revoke);
 			if (!key?.id || !key.remoteJid || deleted(key)) return;
+			if (
+				key.fromMe === true &&
+				update.status === WAMessageStatus.ERROR &&
+				!isNewsletterJid(key.remoteJid)
+			)
+				void deliveryWarnings?.reject(key);
 			if (messageParts(update.message).edit)
 				await handleUpsert({ ...update, key });
 			if (update.pollAddOption) await receiveOption(key, update.pollAddOption);

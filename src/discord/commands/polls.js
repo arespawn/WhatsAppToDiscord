@@ -1,9 +1,14 @@
 import { ApplicationCommandOptionType } from "discord.js";
 import messageStore from "../../messageStore.js";
-import { waitForNewsletterAckError } from "../../newsletterBridge.js";
+import {
+	getNewsletterServerIdFromMessage,
+	waitForNewsletterAckError,
+} from "../../newsletterBridge.js";
 import state from "../../state.js";
 import utils from "../../utils.js";
+import { saveSentMessage } from "../../whatsapp/messageStore.js";
 import { withParent } from "../../whatsapp/polls.js";
+import { canFallbackAfterSend } from "../../whatsapp/reconnect.js";
 import {
 	allowsDiscordToWhatsApp,
 	allowsWhatsAppToDiscord,
@@ -93,71 +98,67 @@ const pollsCommands = {
 				},
 			};
 			if (isNewsletterJid(normalizedJid)) {
-				let interactiveError = null;
-				let ackErrorCode = null;
+				const socket = state.waClient;
+				const unknown =
+					"Could not confirm the send. Check WhatsApp before trying again.";
+				let sentInteractive;
+				let refused = false;
+				let ackErrorCode;
 				try {
-					const sentInteractive = await state.waClient.sendMessage(
+					sentInteractive = await socket.sendMessage(
 						normalizedJid,
 						pollPayload,
 					);
-					messageStore.set(sentInteractive);
-					const ackWaitMs = newsletterAckWaitMsForSentMessage(sentInteractive);
+				} catch (error) {
+					if (!canFallbackAfterSend(error)) return ctx.reply(unknown);
+					refused = true;
+				}
+				if (socket !== state.waClient) return ctx.reply(unknown);
+				if (!refused) {
+					saveSentMessage(sentInteractive);
+					if (!sentInteractive?.key?.id) return ctx.reply(unknown);
 					ackErrorCode = await waitForNewsletterAckError(
-						sentInteractive?.key?.id,
-						ackWaitMs,
+						sentInteractive.key.id,
+						newsletterAckWaitMsForSentMessage(sentInteractive),
 					);
-					if (!ackErrorCode) {
-						await ctx.reply("Interactive newsletter poll sent to WhatsApp!");
-						return;
-					}
-				} catch (err) {
-					interactiveError = err;
+					if (!ackErrorCode)
+						return ctx.reply(
+							getNewsletterServerIdFromMessage(sentInteractive)
+								? "Interactive newsletter poll sent to WhatsApp!"
+								: unknown,
+						);
 				}
-
-				if (interactiveError) {
-					state.logger?.warn?.(
-						{ err: interactiveError, jid: normalizedJid },
-						"Interactive newsletter poll failed; falling back to text poll",
-					);
-				} else {
-					state.logger?.warn?.(
-						{
-							jid: normalizedJid,
-							error: ackErrorCode,
-						},
-						"Interactive newsletter poll rejected by WhatsApp ack; falling back to text poll",
-					);
-				}
+				if (socket !== state.waClient) return ctx.reply(unknown);
+				state.logger?.warn?.(
+					"Interactive newsletter poll refused. Sending a text poll.",
+				);
 				const pollLines = [
 					`📊 Poll: ${question}`,
 					...values.map((value, index) => `${index + 1}. ${value}`),
 					"",
 					"(Newsletter fallback: interactive poll payload was not accepted by WhatsApp.)",
 				];
+				let sentFallback;
 				try {
-					const sentFallback = await state.waClient.sendMessage(normalizedJid, {
+					sentFallback = await socket.sendMessage(normalizedJid, {
 						text: pollLines.join("\n"),
 					});
-					messageStore.set(sentFallback);
-					if (interactiveError) {
-						await ctx.reply(
-							"Interactive newsletter poll failed, so WA2DC sent a text fallback poll.",
-						);
-					} else {
-						await ctx.reply(
-							`Interactive newsletter poll was rejected (ack ${ackErrorCode || "unknown"}), so WA2DC sent a text fallback poll.`,
-						);
-					}
-				} catch (err) {
-					state.logger?.error(
-						{ err },
-						"Failed to send newsletter poll fallback to WhatsApp",
-					);
-					await ctx.reply(
-						"Interactive newsletter poll failed, and text fallback also failed. Please try again.",
+				} catch (error) {
+					state.logger?.warn?.("Could not confirm newsletter text poll");
+					return ctx.reply(
+						canFallbackAfterSend(error)
+							? "Interactive newsletter poll failed, and text fallback also failed. Please try again."
+							: unknown,
 					);
 				}
-				return;
+				if (socket !== state.waClient || !sentFallback?.key?.id)
+					return ctx.reply(unknown);
+				saveSentMessage(sentFallback);
+				return ctx.reply(
+					refused
+						? "Interactive newsletter poll failed, so WA2DC sent a text fallback poll."
+						: `Interactive newsletter poll was rejected (ack ${ackErrorCode}), so WA2DC sent a text fallback poll.`,
+				);
 			}
 			if (values.length > 25 || new Set(values).size !== values.length)
 				return ctx.reply("Choose up to 25 distinct options.");

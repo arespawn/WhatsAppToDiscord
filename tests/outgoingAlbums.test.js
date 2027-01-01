@@ -33,15 +33,16 @@ function fixture(t, upload) {
 		jpegThumbnail: Buffer.alloc(24),
 		mimetype: "video/mp4",
 	}));
-	const send = () =>
+	const send = (reserve) =>
 		sendMediaAlbumToWhatsApp({
 			client,
 			contents,
+			reserve,
 			jid: "1002@s.whatsapp.net",
 			discordMessageId: "dc",
 			captionText: "caption",
 		});
-	return { messages, contents, send };
+	return { client, messages, contents, send };
 }
 
 const uploaded = {
@@ -97,4 +98,26 @@ test("an album failure waits for the other upload and never relays a partial alb
 	assert.equal(result.startedRelay, false);
 	assert.deepEqual(messages, []);
 	assert.ok(contents.every((content) => Buffer.isBuffer(content.video)));
+});
+
+test("albums reserve parent and child IDs before relay and never repeat an uncertain relay", async (t) => {
+	const { send, client } = fixture(t, async () => uploaded);
+	const reserved = [],
+		relayed = [];
+	client.relayMessage = async (_jid, _message, { messageId }) => {
+		relayed.push(messageId);
+		assert.deepEqual(relayed, reserved);
+	};
+	store.set.mock.mockImplementation(() => {
+		throw new Error("write failed");
+	});
+	const result = await send((id) => reserved.push(id));
+	assert.equal(result.sentChildren, 3);
+	assert.equal(new Set(reserved).size, 4);
+	client.relayMessage = async () => {
+		throw Object.assign(new Error("timeout"), { statusCode: 408 });
+	};
+	const failure = await send();
+	assert.equal(failure.startedRelay, true);
+	assert.equal(failure.sentChildren, 0);
 });

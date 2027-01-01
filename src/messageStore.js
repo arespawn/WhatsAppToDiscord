@@ -88,7 +88,7 @@ function prune(index) {
 	for (const [id, item] of index.removed)
 		if (item.expires <= now) index.removed.delete(id);
 	for (const [id, item] of index.sent)
-		if (item.expiry <= now) index.sent.delete(id);
+		if (item.timestamp * 1000 + week <= now) index.sent.delete(id);
 	for (const row of index.rows.values())
 		if (row.expiry <= now) unlink(index, row);
 	db.write(() =>
@@ -167,13 +167,17 @@ const store = {
 			const raw = row.pending ?? db.getMessageStore(row.id)?.value;
 			if (!raw) return null;
 			const msg = decodeRow(raw);
-			if (lookup(msg.key) !== row.id) return null;
+			if (
+				lookup(msg.key) !== row.id ||
+				expiration(msg, row.expiry) <= Date.now()
+			)
+				return null;
 			return msg;
 		} catch {
 			return null;
 		}
 	},
-	set(msg, { preserveExpiry = false } = {}) {
+	set(msg, { preserveExpiry = false, deadline = Infinity } = {}) {
 		const key = msg?.key;
 		if (!valid(key)) return null;
 		const index = indexes();
@@ -185,7 +189,20 @@ const store = {
 		const timestamp =
 			Number(msg.messageTimestamp) || previous?.timestamp || stamp();
 		const starred = !!msg.starred;
-		const expiry = expiration(msg, previous?.expiry ?? now + week);
+		const sent = index.sent.get(id);
+		const expiry = expiration(
+			msg,
+			Math.min(
+				deadline,
+				previous?.expiry ?? now + week,
+				sent?.expiry ?? Infinity,
+			),
+		);
+		if (sent) sent.expiry = expiry;
+		if (expiry <= now && previous) {
+			unlink(index, previous);
+			db.write(() => removeRows([previous.id]));
+		}
 		if (expiry <= now || keys.some((k) => denied(index, k, timestamp, starred)))
 			return null;
 		if (
@@ -237,10 +254,35 @@ const store = {
 		if (index.writes % 128 === 0) prune(index);
 		return msg;
 	},
-	trackSent(key, timestamp) {
+	retryExpiry(key) {
+		if (!db.isReady()) return Infinity;
+		const { sent, aliases } = indexes();
+		const id = lookup(key);
+		return Math.min(
+			sent.get(id)?.expiry ?? Infinity,
+			aliases.get(id)?.expiry ?? Infinity,
+		);
+	},
+	trackSent(key, timestamp, expiry = timestamp * 1000 + week) {
 		if (!db.isReady() || !valid(key)) return;
-		const { sent } = indexes();
-		sent.set(lookup(key), { key, timestamp, expiry: Date.now() + week });
+		const { sent, aliases } = indexes();
+		const id = lookup(key);
+		const previous = sent.get(id);
+		sent.set(id, {
+			key,
+			timestamp: Math.min(timestamp, previous?.timestamp ?? Infinity),
+			expiry: Math.min(expiry, previous?.expiry ?? Infinity),
+		});
+		// A retry-only insert can supply a shorter deadline than a prior upsert.
+		const row = aliases.get(id);
+		if (row && expiry < row.expiry) {
+			row.expiry = expiry;
+			db.write(() => {
+				db._prepare(
+					"UPDATE wa2dc_messages SET expires_at = MIN(expires_at, ?) WHERE cache_key=?",
+				).run(expiry, row.id);
+			});
+		}
 		if (sent.size > maxEntries) sent.delete(sent.keys().next().value);
 	},
 	delete(key) {

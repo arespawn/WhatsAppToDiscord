@@ -209,3 +209,7 @@ Read the reason after the alert. For example, a relay timeout means WhatsApp aud
 ## When does a scheduled WhatsApp message appear in Discord?
 
 The bridge forwards it when WhatsApp releases the content and the chat allows forwarding. Keep the bridge connected. A disconnect before the scheduled time can discard the pending message or key. History sync does not recover pending scheduled messages.
+
+### What happens to deleted WhatsApp messages?
+
+The bridge drops deleted originals and edits from its active cache and evicts recent send retries. Chat clears honor the selected range and retained stars. A local chat clear does not bulk-delete Discord history. Deletion markers prevent late updates from restoring content during the seven-day cache window. Old backups may still contain messages. This is not forensic disk erasure.

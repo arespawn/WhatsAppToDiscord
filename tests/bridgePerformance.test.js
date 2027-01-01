@@ -66,7 +66,9 @@ test("upsert resolves a direct sender once and keeps group participants distinct
 	const events = {};
 	const lookups = t.mock.fn(async () => null);
 	state.waClient.signalRepository = { lidMapping: { getLIDForPN: lookups } };
+	t.mock.method(messageStore, "get", () => null);
 	t.mock.method(messageStore, "set", () => {});
+	t.mock.method(messageStore, "isDeleted", () => false);
 	registerIncomingMessages({
 		client: state.waClient,
 		onEvent: (name, fn) => {
@@ -187,10 +189,21 @@ test("one failed LID lookup does not block the rest after a batch failure", asyn
 
 test("Baileys direct and protocol edits share the original target and malformed edits do not interrupt a batch", async (t) => {
 	const events = {};
-	t.mock.method(messageStore, "get", () => null);
-	const stored = t.mock.method(messageStore, "set", () => {});
+	const original = {
+		key: { id: "original", remoteJid: pn, fromMe: false },
+		message: { conversation: "first" },
+	};
+	let current = original;
+	t.mock.method(messageStore, "get", (key) =>
+		key.id === original.key.id ? current : null,
+	);
+	const stored = t.mock.method(messageStore, "set", (row) => {
+		if (row.key.id === original.key.id) current = row;
+	});
+	state.lastMessages.original = "discord";
 	state.settings.oneWay = "bidirectional";
 	state.startTime = 0;
+	t.mock.method(messageStore, "isDeleted", () => false);
 	registerIncomingMessages({
 		client: state.waClient,
 		onEvent: (name, fn) => {
@@ -263,6 +276,9 @@ test("Baileys direct and protocol edits share the original target and malformed 
 	await events["messages.update"]([
 		{ key, update: { ...update, messageTimestamp: 14 } },
 	]);
-	assert.equal(stored.mock.callCount(), before);
+	assert.equal(stored.mock.callCount(), before + 4);
+	assert.equal(current.editTimestampMs, 14000);
+	assert.deepEqual(current.message, original.message);
+	assert.equal(current.wa2dcEdit.conversation, "updated");
 	assert.equal(results.length, 4);
 });

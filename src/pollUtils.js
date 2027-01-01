@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
-import { proto } from "baileys";
+import {
+	getPollCreationMessage,
+	normalizeMessageContent,
+	proto,
+} from "baileys";
 import { formatLocation } from "./whatsapp/interactive.js";
 
-export const getPollCreation = (msg = {}) =>
-	msg &&
-	(msg.pollCreationMessage ??
-		msg.pollCreationMessageV2 ??
-		msg.pollCreationMessageV3 ??
-		msg.pollCreationMessageV5 ??
-		msg.pollCreationMessageV6 ??
-		(msg.pollCreationMessageV4?.message
-			? getPollCreation(msg.pollCreationMessageV4.message)
-			: msg.pollCreationMessageV4));
+export function getPollCreation(message) {
+	const poll = getPollCreationMessage(message);
+	if (poll) return poll;
+	// Old rows stored V4 directly rather than in a FutureProofMessage.
+	const legacy = message?.pollCreationMessageV4;
+	if (!legacy?.message && Array.isArray(legacy?.options)) return legacy;
+}
 
 export const pollFor = (parent) => {
 	const poll = getPollCreation(parent.wa2dcEdit ?? parent.message);
@@ -27,7 +28,7 @@ export const pollFor = (parent) => {
 	};
 };
 export const eventFor = (parent) =>
-	(parent.wa2dcEdit ?? parent.message)?.eventMessage;
+	normalizeMessageContent(parent.wa2dcEdit ?? parent.message)?.eventMessage;
 export const selectableCount = (poll) =>
 	poll.selectableOptionsCount ?? poll.selectableCount ?? 1;
 export const getPollOptions = (poll) =>
@@ -66,7 +67,11 @@ export const getPollEncKey = (parent = {}) => {
 	);
 };
 export const withPollSecret = (message) => {
-	if (!message || (!message.eventMessage && !getPollCreation(message)))
+	if (
+		!message ||
+		(!normalizeMessageContent(message)?.eventMessage &&
+			!getPollCreation(message))
+	)
 		return message;
 	const messageSecret = getPollEncKey(message);
 	return messageSecret

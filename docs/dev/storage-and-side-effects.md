@@ -20,6 +20,8 @@ Table responsibilities:
 - `wa2dc_app_state` holds settings, chat links, contacts, recent message mappings, call data and last timestamp
 - Baileys owns its schema unchanged. Only the offline importer reads legacy `auth_creds` and `auth_keys`.
 - `wa2dc_messages`: TTL-cached message payloads used by edits, polls, pins, original Status key lookups and newsletter sends (also indexed by server ID when resolved)
+- `wa2dc_message_aliases` maps chat, ID and direction to one original and optional current edit. Bodies are protobuf bytes in a base64 envelope with binary-aware metadata. Encryption covers the envelope. Addresses, timestamps and star flags are readable.
+- `wa2dc_deletions` retains only deletion keys and range cutoffs for seven days to reject late replays. A logout clears the account cache, deletion markers and recent mappings. The protected pre-upgrade backup remains unchanged.
 
 `CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/contacts avatar set` and `/contacts avatar reset`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
 

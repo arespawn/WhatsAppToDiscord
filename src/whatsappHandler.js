@@ -100,15 +100,22 @@ const connectToWhatsApp = async (retry = 1) => {
 			groupMetadataCache.get(utils.whatsapp.formatJid(jid)),
 		getMessage: async (key) => {
 			if (typeof key?.fromMe !== "boolean" || !key.remoteJid || !key.id)
-				return null;
+				return undefined;
 			// A group participant is not an alias for the chat that requested a retry.
 			const stored = await getStoredMessageWithJidFallback({
 				id: key.id,
+				fromMe: key.fromMe,
 				remoteJid: key.remoteJid,
 			});
+			if (
+				key.remoteJid === "status@broadcast" &&
+				key.fromMe &&
+				!stored?.statusJidList?.includes(key.participant)
+			)
+				return undefined;
 			return stored?.key?.fromMe === key.fromMe
 				? withPollSecret(stored.message)
-				: null;
+				: undefined;
 		},
 		browser: currentWhatsAppBrowser,
 	});

@@ -1,11 +1,14 @@
-import { decryptMessageAddon, getMessageAddonKind } from "baileys";
+import {
+	updateMessageWithEventResponse,
+	updateMessageWithPollAddOption,
+	updateMessageWithPollUpdate,
+} from "baileys";
+import { getFutureProofMessage } from "baileys/lib/Utils/future-proof-message.js";
 import { directUser, localAlias } from "../internal/directUser.js";
 import messageStore from "../messageStore.js";
 import {
 	eventFor,
 	formatEvent,
-	getPollCreation,
-	getPollEncKey,
 	getPollOptions,
 	optionHash,
 	pollFor,
@@ -15,6 +18,7 @@ import {
 } from "../pollUtils.js";
 import state from "../state.js";
 import utils from "../utils.js";
+import { deleted, verifiedOriginal } from "./messageStore.js";
 import { allowsWhatsAppToDiscord } from "./routing.js";
 
 const pending = new Map();
@@ -34,7 +38,14 @@ export function formatPollForDiscord(parent) {
 	if (!poll) return null;
 	const names = getPollOptions(poll);
 	const counts = names.map(() => []);
-	const hashes = names.map(optionHash);
+	const images = [2, "IMAGE"].includes(poll.pollContentType);
+	const hashes = names.map((name, i) => {
+		const hash = poll.options[i].optionHash;
+		if (!images) return optionHash(name);
+		return /^[a-f0-9]{64}$/i.test(hash)
+			? Buffer.from(hash, "hex").toString("base64")
+			: null;
+	});
 	let unknown = parent.wa2dcUnknownOption;
 	for (const update of parent.pollUpdates ?? []) {
 		const key = update.pollUpdateMessageKey;
@@ -80,37 +91,14 @@ export const parentContent = (parent) =>
 		: formatPollForDiscord(parent);
 
 async function lookupParent(key) {
-	if (!key?.id || !key.remoteJid || typeof key.fromMe !== "boolean") return;
-	const chat = utils.whatsapp.formatJid(key.remoteJid);
-	const alias = await localAlias(state.waClient, chat);
-	for (const remoteJid of [chat, alias].filter(Boolean)) {
-		const row = messageStore.get({ remoteJid, id: key.id });
-		if (!row) continue;
-		if (
-			row.wa2dcActionInvalid ||
-			row.key?.fromMe !== key.fromMe ||
-			row.key?.remoteJid !== remoteJid ||
-			row.key.id !== key.id ||
-			!utils.whatsapp.inWhitelist(row)
-		)
-			return;
-		if (!row.key.fromMe && remoteJid.endsWith("@g.us")) {
-			const author = directUser(row.key.participant);
-			if (
-				!author ||
-				!key.participant ||
-				![
-					author,
-					directUser(row.key.participantAlt),
-					await localAlias(state.waClient, author),
-				]
-					.filter(Boolean)
-					.includes(directUser(key.participant))
-			)
-				return;
-		}
-		if (pollFor(row) || eventFor(row)) return row;
-	}
+	const row = await verifiedOriginal(key);
+	if (
+		row &&
+		!row.wa2dcActionInvalid &&
+		utils.whatsapp.inWhitelist(row) &&
+		(pollFor(row) || eventFor(row))
+	)
+		return row;
 }
 
 function authorIds(key) {
@@ -140,15 +128,20 @@ async function recordResponse(parent, response, isEvent) {
 	const alias = await localAlias(state.waClient, ids[0]);
 	if (alias) ids.push(alias);
 	const entries = parent[list] ?? [];
-	const prev = entries.find((entry) =>
+	const prior = entries.filter((entry) =>
 		authorIds(entry[field]).some((id) => ids.includes(id)),
 	);
-	const timestamp = Number(response.senderTimestampMs);
+	const timestamp = Number(
+		response.senderTimestampMs ?? response.response?.timestampMs,
+	);
 	if (
 		!Number.isSafeInteger(timestamp) ||
 		timestamp <= 0 ||
-		prev?.[field].id === key.id ||
-		Number(prev?.senderTimestampMs) >= timestamp
+		prior.some(
+			(entry) =>
+				entry[field].id === key.id ||
+				Number(entry.senderTimestampMs) >= timestamp,
+		)
 	)
 		return false;
 	if (isEvent) {
@@ -161,11 +154,12 @@ async function recordResponse(parent, response, isEvent) {
 		return false;
 	// Keep empty votes as tombstones and retain both addresses across PN/LID changes.
 	const storedKey = { ...key };
-	if (!key.fromMe && key.remoteJid.endsWith("@g.us")) {
-		storedKey.participantAlt = [
+	if (!key.fromMe) {
+		const grouped = key.remoteJid.endsWith("@g.us");
+		storedKey[grouped ? "participantAlt" : "remoteJidAlt"] = [
 			...ids,
-			...(prev ? authorIds(prev[field]) : []),
-		].find((id) => id !== directUser(key.participant));
+			...prior.flatMap((entry) => authorIds(entry[field])),
+		].find((id) => id !== ids[0]);
 	}
 	const stored = {
 		...response,
@@ -173,12 +167,48 @@ async function recordResponse(parent, response, isEvent) {
 		senderTimestampMs: timestamp,
 	};
 	if (!isEvent) stored.vote = { selectedOptions: selections(response) };
-	parent[list] = entries.filter((entry) => entry !== prev);
-	parent[list].push(stored);
+	parent[list] = entries.filter((entry) => !prior.includes(entry));
+	if (isEvent) updateMessageWithEventResponse(parent, stored);
+	else {
+		updateMessageWithPollUpdate(parent, stored);
+		// Native aggregation removes withdrawals. Keep their clock so an older
+		// vote cannot reappear after reconnect or a PN/LID switch.
+		if (!stored.vote.selectedOptions.length) parent.pollUpdates.push(stored);
+	}
 	return true;
 }
 
+function editablePoll(parent) {
+	const message = { ...(parent.wa2dcEdit ?? parent.message) };
+	let cursor = message;
+	for (let depth = 0; depth < 5; depth++) {
+		const wrapper = getFutureProofMessage(cursor);
+		if (!wrapper?.message) break;
+		const field = Object.keys(cursor).find((key) => cursor[key] === wrapper);
+		cursor[field] = { ...wrapper, message: { ...wrapper.message } };
+		cursor = cursor[field].message;
+	}
+	const poll = pollFor({ message });
+	const field = Object.keys(cursor).find((key) => cursor[key] === poll);
+	if (!field) return;
+	cursor[field] = { ...poll, options: [...(poll.options ?? [])] };
+	return message;
+}
+
 export async function saveParent(parent, previous) {
+	if (deleted(parent.key, parent.messageTimestamp)) return;
+	if (parent.wa2dcOptions?.length) {
+		const message = editablePoll(parent);
+		if (message) {
+			for (const optionName of parent.wa2dcOptions)
+				updateMessageWithPollAddOption(
+					{ message },
+					{ addOption: { optionName } },
+				);
+			parent.wa2dcEdit = message;
+			delete parent.wa2dcOptions;
+		}
+	}
 	messageStore.set(parent, { preserveExpiry: true });
 	await emitParentEdit(parent, previous);
 }
@@ -187,6 +217,7 @@ export async function saveParent(parent, previous) {
 // Serialize the mapping with updates so each change is shown exactly once.
 export function linkParent(key, discordId, postedContent) {
 	return withParent(key.id, async () => {
+		if (deleted(key)) return;
 		state.lastMessages[key.id] = discordId;
 		state.lastMessages[discordId] = key.id;
 		const parent = await lookupParent(key);
@@ -205,12 +236,14 @@ async function emitParentEdit(parent, previous) {
 		return;
 	const channelJid = await utils.whatsapp.getChannelJid(parent);
 	if (!channelJid) return;
+	const name = await utils.whatsapp.getSenderName(parent);
+	if (deleted(parent.key, parent.messageTimestamp)) return;
 	state.dcClient.emit("whatsappMessage", {
 		id,
 		channelJid,
 		content,
 		isGroup: utils.whatsapp.isGroup(parent),
-		name: await utils.whatsapp.getSenderName(parent),
+		name,
 		isEdit: true,
 		isPoll: !!pollFor(parent),
 		isEvent: !!eventFor(parent),
@@ -237,55 +270,42 @@ export function receiveResponses(key, update) {
 	});
 }
 
-export async function receiveOption(raw) {
-	if (getMessageAddonKind(raw.message) !== "pollAddOption") return false;
-	const target = raw.message.secretEncryptedMessage?.targetMessageKey;
-	if (
-		!target?.remoteJid?.endsWith("@g.us") ||
-		target.remoteJid !== raw.key.remoteJid
-	)
-		return true;
-	await withParent(target.id, async () => {
-		const parent = await lookupParent(target);
-		if (!parent || pollFor(parent)?.allowAddOption !== true) return;
-		const before = parentContent(parent);
-		const decoded = await decryptMessageAddon(raw, {
-			me: state.waClient.user,
-			lidMapping: state.waClient.signalRepository?.lidMapping,
-			getParent: async () => ({ messageSecret: getPollEncKey(parent) }),
-		});
-		const option = decoded.ok && decoded.message?.pollAddOptionMessage;
+export function receiveOption(key, option) {
+	return withParent(key?.id, async () => {
+		const target = option?.pollCreationMessageKey;
 		const name = option?.addOption?.optionName;
 		if (
-			!name?.trim() ||
-			name.length > 255 ||
-			option.pollCreationMessageKey?.id !== target.id ||
-			option.pollCreationMessageKey.remoteJid !== target.remoteJid
-		) {
-			parent.wa2dcUnknownOption = true;
-		} else if (!getPollOptions(pollFor(parent)).includes(name)) {
-			parent.wa2dcOptions = [...(parent.wa2dcOptions ?? []), name];
-		} else return;
-		await saveParent(parent, before);
-	});
-	return true;
-}
-export async function receiveParentEdit(key, update) {
-	const body = update.message?.editedMessage?.message;
-	const edit = body?.protocolMessage?.editedMessage ?? body;
-	if (!edit || (!edit.eventMessage && !getPollCreation(edit))) return false;
-	const target = body.protocolMessage?.key ?? key;
-	if (target.remoteJid !== key.remoteJid) return true;
-	await withParent(target.id, async () => {
-		const parent = await lookupParent(target);
-		if (!parent || !!eventFor(parent) !== !!edit.eventMessage) return;
-		const timestamp = Number(update.messageTimestamp);
-		if (!Number.isFinite(timestamp) || timestamp < (parent.wa2dcEditTime ?? 0))
+			!key?.remoteJid?.endsWith("@g.us") ||
+			target?.id !== key.id ||
+			target?.remoteJid !== key.remoteJid ||
+			target.fromMe !== key.fromMe ||
+			typeof name !== "string" ||
+			!name.trim() ||
+			name.length > 255
+		)
+			return;
+		const parent = await lookupParent(key);
+		const poll = parent && pollFor(parent);
+		// messages.update identifies the poll, not the adding device. A secret
+		// alone cannot establish creator privileges on a closed poll.
+		if (
+			poll?.allowAddOption !== true ||
+			getPollOptions(poll).includes(name) ||
+			!(await verifiedOriginal(target))
+		)
+			return;
+		if (
+			[2, "IMAGE"].includes(poll.pollContentType) &&
+			!/^[a-f0-9]{64}$/i.test(option.addOption.optionHash)
+		)
 			return;
 		const before = parentContent(parent);
-		parent.wa2dcEdit = edit;
-		parent.wa2dcEditTime = timestamp;
+		// The Baileys helper mutates poll.options. Do not share that array with
+		// the retry copy, or clone protobuf Long instances into plain objects.
+		const message = editablePoll(parent);
+		if (!message) return;
+		updateMessageWithPollAddOption({ message }, option);
+		parent.wa2dcEdit = message;
 		await saveParent(parent, before);
 	});
-	return true;
 }

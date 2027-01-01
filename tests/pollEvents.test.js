@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
-	buildPollAddOptionMessage,
 	buildPollVoteMessage,
 	decryptMessageAddon,
+	makeEventBuffer,
 	proto,
 } from "baileys";
 import {
@@ -56,6 +56,11 @@ function setup(t, message = parent()) {
 	t.mock.method(messageStore, "set", (m) =>
 		rows.set(m.key.remoteJid + m.key.id, JSON.stringify(m)),
 	);
+	t.mock.method(messageStore, "delete", (key) => {
+		rows.delete(key.remoteJid + key.id);
+		return [key];
+	});
+	t.mock.method(messageStore, "isDeleted", () => false);
 	if (message) messageStore.set(message);
 	const emitted = [],
 		handlers = {};
@@ -150,27 +155,80 @@ test("poll actions ignore missing, cross-chat or wrong-direction parents", async
 	await update(wrong);
 	assert.deepEqual(emitted, []);
 });
-test("incoming encrypted additions validate the target and provide a fallback on failure", async (t) => {
-	const { upsert, emitted } = setup(t);
-	const addition = buildPollAddOptionMessage(
-		key,
-		"Sunday",
-		secret,
-		creator,
-		voter,
-	);
-	const m = {
-		key: { ...key, id: "add", participant: voter },
-		message: addition,
-	};
-	await upsert(m);
-	await upsert(m);
+test("native poll additions require an open, verified parent and keep retry options intact", async (t) => {
+	const { update, emitted } = setup(t);
+	const option = (target = key, name = "Sunday") => ({
+		pollAddOption: {
+			pollCreationMessageKey: target,
+			addOption: { optionName: name, optionDatetime: 321 },
+		},
+	});
+	for (const target of [
+		{ ...key, remoteJid: "88@g.us" },
+		{ ...key, id: "other" },
+		{ ...key, fromMe: true },
+		{ ...key, participant: voter },
+	])
+		await update(option(target));
+	await update(option(key, " "));
+	await update(option(key, "Friday"));
+	assert.equal(emitted.length, 0);
+	await Promise.all([update(option()), update(option())]);
 	assert.equal(emitted.length, 1);
 	assert.match(emitted[0].content, /Sunday/);
-	addition.secretEncryptedMessage.encPayload = Buffer.alloc(17);
-	await upsert({ ...m, key: { ...m.key, id: "unknown" } });
-	assert.match(emitted.at(-1).content, /check WhatsApp/i);
+	const row = messageStore.get(key);
+	assert.equal(row.message.pollCreationMessageV5.options.length, 2);
+	assert.equal(
+		row.wa2dcEdit.pollCreationMessageV5.options[2].optionDatetime,
+		321,
+	);
+	await update({
+		message: {
+			editedMessage: {
+				message: { pollCreationMessage: { name: "New title" } },
+			},
+		},
+		editTimestampMs: 2000,
+	});
+	assert.match(emitted.at(-1).content, /New title[\s\S]*Sunday/);
+	messageStore.set({
+		...parent(),
+		message: { pollCreationMessageV5: { ...poll, allowAddOption: false } },
+	});
+	await update(option(key, "Monday"));
+	messageStore.set({
+		...parent(),
+		message: { messageContextInfo: { messageSecret: secret } },
+	});
+	await update(option(key, "Monday"));
+	assert.equal(emitted.length, 2);
 });
+
+test("anonymous image polls count option hashes, retain withdrawals and never name voters", async (t) => {
+	const hash = Buffer.alloc(32, 9);
+	const imagePoll = {
+		...poll,
+		hideParticipantName: true,
+		pollContentType: "IMAGE",
+		options: [{ optionName: "Friday", optionHash: hash.toString("hex") }],
+	};
+	const { update, emitted } = setup(t, {
+		...parent(),
+		message: {
+			pollCreationMessageV4: { message: { pollCreationMessageV6: imagePoll } },
+		},
+	});
+	const selected = vote("Friday", 10);
+	selected.pollUpdates[0].vote.selectedOptions = [hash];
+	await update(selected);
+	assert.match(emitted[0].content, /Friday — 1 vote/);
+	assert.doesNotMatch(emitted[0].content, /Bob|22@|could not be verified/);
+	await update(vote("", 11));
+	await update(selected);
+	assert.equal(emitted.length, 2);
+	assert.equal(messageStore.get(key).pollUpdates[0].senderTimestampMs, 11);
+});
+
 test("event edits retain the original key, secret and anonymous totals", async (t) => {
 	const eventMessage = {
 		name: "Dinner",
@@ -521,9 +579,9 @@ test("revoked and edited choices expire while Discord forwarding is disabled", a
 	state.settings.oneWay = "to-whatsapp";
 	try {
 		await remove(key);
-		assert.equal(messageStore.get(key).wa2dcActionInvalid, true);
+		assert.equal(messageStore.get(key), null);
 		await update(vote("Friday", 10));
-		assert.equal(messageStore.get(key).pollUpdates, undefined);
+		assert.equal(messageStore.get(key), null);
 		messageStore.set(parent());
 		await update({
 			message: {
@@ -533,7 +591,7 @@ test("revoked and edited choices expire while Discord forwarding is disabled", a
 				},
 			},
 		});
-		assert.equal(messageStore.get(key).wa2dcActionInvalid, true);
+		assert.equal(messageStore.get(key), null);
 		messageStore.set({
 			key,
 			message: { buttonsMessage: { contentText: "A" } },
@@ -594,4 +652,55 @@ test("an early vote while the webhook is posting is reflected once after mapping
 	assert.equal(emitted.length, 2);
 	assert.equal(emitted[1].isEdit, true);
 	assert.match(emitted[1].content, /Friday — 1 vote/);
+});
+
+test("Baileys buffered poll additions and edits apply in sequence without replacing the original", async (t) => {
+	const { update, upsert } = setup(t, null);
+	state.lastMessages = {};
+	const ev = makeEventBuffer({ debug() {}, trace() {}, warn() {} });
+	t.after(() => ev.destroy());
+	const jobs = [];
+	ev.on("messages.upsert", (batch) => {
+		for (const message of batch.messages) jobs.push(upsert(message));
+	});
+	ev.on("messages.update", (batch) => {
+		for (const change of batch) jobs.push(update(change.update, change.key));
+	});
+	ev.buffer();
+	ev.emit("messages.upsert", { type: "append", messages: [parent()] });
+	ev.emit(
+		"messages.update",
+		["Sunday", "Monday", "Sunday"].map((optionName) => ({
+			key,
+			update: {
+				pollAddOption: {
+					pollCreationMessageKey: key,
+					addOption: { optionName },
+				},
+			},
+		})),
+	);
+	ev.emit("messages.update", [
+		{
+			key,
+			update: {
+				message: {
+					editedMessage: {
+						message: { pollCreationMessage: { name: "Next week?" } },
+					},
+				},
+				editTimestampMs: 5001,
+			},
+		},
+	]);
+	ev.flush();
+	await Promise.all(jobs);
+	const row = messageStore.get(key);
+	assert.equal(row.message.pollCreationMessageV5.options.length, 2);
+	assert.deepEqual(
+		row.wa2dcEdit.pollCreationMessageV5.options.map((o) => o.optionName),
+		["Friday", "Saturday", "Sunday", "Monday"],
+	);
+	assert.equal(row.wa2dcEdit.pollCreationMessageV5.name, "Next week?");
+	assert.equal(row.editTimestampMs, 5001);
 });

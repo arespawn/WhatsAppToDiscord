@@ -216,7 +216,12 @@ test("only control channel admins can set an operator role, group alerts leave S
 test("ambiguous albums, revoked messages and edited choices cannot be acted on", async (t) => {
 	const i = setup();
 	const row = {
-		key: { remoteJid: jid, id: "M", fromMe: false },
+		key: {
+			remoteJid: jid,
+			id: "M",
+			fromMe: false,
+			participant: "234@s.whatsapp.net",
+		},
 		message: { imageMessage: {} },
 	};
 	t.mock.method(messageStore, "get", () => row);
@@ -224,6 +229,7 @@ test("ambiguous albums, revoked messages and edited choices cannot be acted on",
 	state.lastMessages.sibling = messageId;
 	assert.equal(await actionMessage(i, jid, messageId), null);
 	delete state.lastMessages.sibling;
+	t.mock.method(messageStore, "isDeleted", () => false);
 	const { invalidateAction } = await import("../src/whatsapp/messageStore.js");
 	await invalidateAction(row.key, true);
 	assert.equal(await actionMessage(i, jid, messageId), row);

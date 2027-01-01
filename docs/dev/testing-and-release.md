@@ -157,3 +157,9 @@ The Docker build context is an allowlist of runtime source, package manifests, t
 The lockfile pins the packaging CLI as a development tool. Intel builds target `node26-macos-x64` only. When updating the CLI, verify its fetched Node patch level and confirm the Intel smoke test runs in CI. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code.
 
 Keep the Prism Media Opus peer aligned with the direct OpusScript pin. Its declared optional peer range predates the codec used by the bridge. Test both 16 kHz mono and 48 kHz stereo. Leave Baileys’ optional link-preview-js peer uninstalled and external in both bundles. WA2DC uses parse5 directly for preview metadata. Keep the protobuf, ws, lodash, tar-fs and parse5 overrides until all relevant parents resolve compatible patched versions. Check with `npm ls --all` and `npm audit`, including development tools.
+
+### Unified storage release checks
+
+The offline production-image test seeds an encrypted beta.5 layout, upgrades with explicit passphrase removal and reopens without environment secrets in three separate containers sharing one disposable volume. Keep the synthetic login separate from real devices. Test older source loaders against a temporary migrated directory and verify they reject its downgrade marker.
+
+Before publishing, use a dedicated test account to verify an existing login, fresh QR and phone code, a network drop during a call, retry after reconnect and shutdown during backoff. Check for duplicate Discord posts and call cards. Retain the protected backup and never reconnect an obsolete account snapshot.

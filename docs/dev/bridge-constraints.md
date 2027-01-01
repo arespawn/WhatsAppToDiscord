@@ -16,7 +16,7 @@ Mirrored events must not bounce indefinitely between transports. Preserve and ex
 
 For a single Discord delete after restart or cache eviction, use the gateway event only on a cache miss. Require a live linked channel, normal direction and whitelist checks, a reciprocal mapping, and a stored outgoing key in the same chat for each target. Include mapped album children. Skip newsletters and broadcasts. Do not fetch a deleted message or infer deletes from missing history.
 
-For Baileys retries, return a stored payload only when the requested and stored keys both identify an outgoing message. Look it up in the requested chat or its mapped PN/LID alias. Baileys 7.2 gates resend on fromMe. Its shared lookup also serves incoming message secrets, so require an explicit direction matching the stored key for either direction.
+For Baileys retries, return a stored payload only when the requested and stored keys both identify an outgoing message. Look it up in the requested chat or its mapped PN/LID alias. Baileys gates resend on fromMe. Outbound Status retries also need a verified audience. Its shared lookup also serves incoming message secrets, so require an explicit direction matching the stored key for either direction.
 
 Newsletter pending-send/server-ID correlation has separate bounded state in `src/newsletterBridge.js`; do not substitute ordinary Baileys outbound IDs where WhatsApp requires a newsletter `server_id`.
 
@@ -89,7 +89,7 @@ Discord Lottie stickers sample the full timeline at up to 60 fps, 180 frames and
 
 ## WhatsApp Status
 
-Only send reactions to mirrored statuses when the whitelist, direction and `MirrorWAStatuses` allow it. Look up the mapped message in `message_store` under `status@broadcast`. Use the original key with a valid PN or LID participant for someone else’s status. Omit the participant only for a confirmed self-authored status. Skip missing or ambiguous keys. Keep top-level status notifications acknowledgement-only.
+Only send reactions to mirrored statuses when the whitelist, direction and `MirrorWAStatuses` allow it. Look up the mapped message in `wa2dc_messages` under `status@broadcast`. Use the original key with a valid PN or LID participant for someone else’s status. Omit the participant only for a confirmed self-authored status. Skip missing or ambiguous keys. Keep top-level status notifications acknowledgement-only.
 
 ## Newsletters
 

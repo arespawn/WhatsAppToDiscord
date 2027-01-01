@@ -136,7 +136,8 @@ export async function initialize(db, dbPath, logger) {
 		};
 		db.authTransition(() => db.setMeta(META, JSON.stringify(marker)));
 	}
-	const { id, phase } = marker;
+	let { id } = marker;
+	const { phase } = marker;
 	if (!id || !["pending", "active", "reset"].includes(phase)) throw recovery();
 	if (phase === "pending") {
 		if (marker.source !== db.authFingerprint()) throw recovery();
@@ -155,11 +156,26 @@ export async function initialize(db, dbPath, logger) {
 	try {
 		const accounts = await store.listAccounts();
 		if (
-			accounts.some((a) => a.id !== id) ||
+			accounts.length > 1 ||
+			accounts.some(
+				(a) =>
+					a.id !== id &&
+					!(phase === "reset" && a.id === marker.nextId && !a.jid),
+			) ||
 			(phase === "active" && !accounts.length)
 		)
 			throw recovery();
-		if (phase === "reset") await store.deleteAccount(id);
+		if (phase === "reset") {
+			// A beta.5 reset may have stopped before deleting the account.
+			// Persist the replacement ID before creating it, so a crash can resume.
+			const nextId = marker.nextId ?? randomUUID();
+			if (!marker.nextId)
+				db.authTransition(() =>
+					db.setMeta(META, JSON.stringify({ ...marker, nextId })),
+				);
+			if (accounts[0]?.id === id) await store.deleteAccount(id);
+			id = nextId;
+		}
 		if (phase === "pending") {
 			if (source) {
 				if (!accounts.length) await store.importAccount(id, source);
@@ -220,7 +236,10 @@ export async function openBridgeAuth(db, logger) {
 			async reset() {
 				await db.write(() =>
 					db.transaction(() => {
-						db.setMeta(META, JSON.stringify({ phase: "reset", id }));
+						db.setMeta(
+							META,
+							JSON.stringify({ phase: "reset", id, nextId: randomUUID() }),
+						);
 						db.resetAccountCache();
 					}),
 				);

@@ -130,7 +130,10 @@ test("an incompatible backup cannot replace the executable after auth migration"
 	await fs.writeFile(path.join(cwd, "storage", "baileys.sqlite"), "");
 	await fs.writeFile(execPath, "current");
 	await fs.writeFile(`${execPath}.oldVersion`, "backup");
-	await fs.writeFile(`${execPath}.oldVersion.embedded`, "embedded\n");
+	await fs.writeFile(
+		`${execPath}.oldVersion.embedded`,
+		"embedded-sqlite-auth-v1\n",
+	);
 	assert.equal(
 		revertPackagedArtifactsToBackupSync({ execPath, cwd }).reason,
 		"incompatible-storage",

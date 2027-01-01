@@ -271,11 +271,26 @@ async function convert(db, dir, logger) {
 	let plan;
 	if (await protectFile(intent)) {
 		plan = parse(await fs.readFile(intent, "utf8"));
-		check(plan?.version === 2 && /^[a-f0-9-]{36}$/.test(plan.id));
+		const validHash = (value) =>
+			typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+		check(
+			plan?.version === 2 &&
+				/^[a-f0-9-]{36}$/.test(plan.id) &&
+				typeof plan.remove === "boolean" &&
+				(plan.app === null || validHash(plan.app)) &&
+				(plan.auth === null || (plan.app && validHash(plan.auth))) &&
+				(plan.ready === undefined || validHash(plan.ready)),
+		);
 	} else {
 		const app = await inspect(old),
 			auth = await inspect(live);
 		check(app || !auth);
+		if (!app)
+			check(
+				!(await fs.readdir(dir)).some((name) =>
+					/^(recovery-|\.stage-|\.snapshot-)/.test(name),
+				),
+			);
 		if (app) {
 			db.openFile(old, { legacy: true });
 			try {
@@ -332,6 +347,7 @@ async function convert(db, dir, logger) {
 			}
 		}
 		check((await fs.lstat(backup)).isDirectory());
+		if (process.platform !== "win32") await fs.chmod(backup, 0o700);
 		await unchanged(path.join(backup, legacy), plan.app);
 		await unchanged(path.join(backup, current), plan.auth);
 		if (!plan.snapshot) {
@@ -402,5 +418,21 @@ export async function prepareDatabase(db, logger) {
 			"SELECT cache_key,value,expires_at,updated_at FROM wa2dc_messages LIMIT 0",
 		)
 		.all();
+	db._db
+		.prepare(
+			"SELECT chat,id,direction,cache_key,stamp,starred FROM wa2dc_message_aliases LIMIT 0",
+		)
+		.all();
+	db._db
+		.prepare(
+			"SELECT chat,id,direction,cutoff,expires FROM wa2dc_deletions LIMIT 0",
+		)
+		.all();
+	const appTables = db._db
+		.prepare(
+			"SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'wa2dc_*'",
+		)
+		.all();
+	check(appTables.length === 5);
 	await validateAuth(db, file);
 }

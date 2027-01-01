@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { prepareReleaseAssets } from "../scripts/prepareReleaseAssets.js";
-import { revertPackagedArtifactsToBackupSync } from "../src/runnerLogic.js";
+import {
+	AUTH_STORE_MARKER,
+	revertPackagedArtifactsToBackupSync,
+} from "../src/runnerLogic.js";
 import state from "../src/state.js";
 import {
 	RELEASE_TARGETS,
@@ -116,5 +119,26 @@ test("legacy rollback restores the paired runtime after the compatibility marker
 	assert.equal(
 		await fs.readFile(path.join(root, "runtime", "package.json"), "utf8"),
 		"paired",
+	);
+});
+
+test("an incompatible backup cannot replace the executable after auth migration", async (t) => {
+	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "wa2dc-rollback-"));
+	t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+	const execPath = path.join(cwd, "bridge");
+	await fs.mkdir(path.join(cwd, "storage"));
+	await fs.writeFile(path.join(cwd, "storage", "baileys.sqlite"), "");
+	await fs.writeFile(execPath, "current");
+	await fs.writeFile(`${execPath}.oldVersion`, "backup");
+	await fs.writeFile(`${execPath}.oldVersion.embedded`, "embedded\n");
+	assert.equal(
+		revertPackagedArtifactsToBackupSync({ execPath, cwd }).reason,
+		"incompatible-storage",
+	);
+	assert.equal(await fs.readFile(execPath, "utf8"), "current");
+	await fs.writeFile(`${execPath}.oldVersion.embedded`, AUTH_STORE_MARKER);
+	assert.equal(
+		revertPackagedArtifactsToBackupSync({ execPath, cwd }).success,
+		true,
 	);
 });

@@ -471,6 +471,8 @@ test("reply-only mode excludes pickups elsewhere, offline events, disabled route
 	await bridge.refresh();
 	await bridge.incoming({ ...offer, isGroup: true }, manager);
 	assert.ok(!bridge.current);
+	await bridge.incoming({ ...offer, isVoiceChat: true }, manager);
+	assert.ok(!bridge.current);
 	for (const [event, status] of [
 		["missed", "offline"],
 		["endedElsewhere", "accepted"],

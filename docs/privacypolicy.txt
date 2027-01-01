@@ -14,7 +14,7 @@ Depending on enabled features, the installation can process or store:
 - Structured and terminal logs, including operational identifiers and failure details
 - Crash reports and packaged update/rollback artifacts
 
-Persistent app and WhatsApp authentication state is stored in `storage/wa2dc.sqlite`. Optional `WA2DC_DB_PASSPHRASE` encryption protects stored payload columns at rest when enabled before database creation; it does not protect data while WA2DC is running or being transmitted.
+App data stays in `storage/wa2dc.sqlite`. Optional `WA2DC_DB_PASSPHRASE` encryption covers app payloads at rest when enabled at creation. WhatsApp credentials and session keys migrate to a separate, unencrypted `storage/baileys.sqlite` file. Protect this directory and its backups.
 
 ## External services
 

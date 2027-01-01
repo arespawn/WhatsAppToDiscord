@@ -25,7 +25,7 @@ For reproducible local performance comparisons, run `node scripts/benchmark.js` 
 
 The normal smoke mode skips external transports and exits itself, so it does not exercise signal handling. Process-lifecycle changes also require the focused shutdown tests, which inject stuck ingress, saves, reporters, and spawned/cluster workers to verify ordered persistence, validated supervisor IPC, source-aware duplicate coalescing, deliberate second-signal behavior, actual-child exit tracking, and watchdog `SIGKILL` escalation without using live credentials. Run source and packaged signal smoke with `WA2DC_SMOKE_TEST=1 WA2DC_SMOKE_WAIT_FOR_SIGNAL=1`, wait for the ready message, and send Ctrl-C; both watchdog and worker must exit. Crash-report queue tests verify bounded log-tail reads, private atomic writes, identical-content replacement safety, and failed-delivery recovery from claimed spool files.
 
-The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and (when supported) packaged smoke tests on Ubuntu x64 and arm64, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Use stable Node.js 26.x from 26.15.1 onward. While Yao lacks a patched Intel binary, CI still checks source and bundles on Intel and reports the packaging block. Release jobs require every executable to pass.
+The `CI` workflow runs for pull requests and pushes to `main` and `next`. It validates Conventional Commit pull-request titles, runs Biome and documentation checks, and runs tests, the ESM bundle smoke test, and (when supported) packaged smoke tests on Ubuntu x64 and arm64, macOS Intel, and Windows. Superseded runs for the same pull request are cancelled. Use stable Node.js 26.x from 26.15.1 onward. CI smoke-tests the patched Yao executable on Intel and checks auth migration in the production Docker image on Linux. Release jobs require every executable to pass.
 
 ## Branch and version policy
 
@@ -113,13 +113,13 @@ Before publishing changes to the call stack, test the local macOS package. Use t
 
 ## Baileys compatibility
 
-The repository pins `baileys@7.3.1` and `baileys-voip@0.1.3`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
+The repository pins `baileys@7.4.0` and `baileys-voip@0.1.4`. Verify both versions in the lockfile and the generated runtime. Run `npm ci` and repeat `npm run postinstall` to check that the Baileys patch applies only once. Release builds must run after the patch succeeds. Tests must cover each source replacement marker so an upstream package change fails installation visibly rather than producing a partially patched runtime.
 
 The Baileys logger must expose a string `level` on both the parent and child loggers. The test in `tests/restartSafety.test.js` registers the socket logger through the Signal repository and decodes a synthetic Noise frame offline. Startup smoke alone skips this handshake.
 
-The [7.3.1 release](https://baileys.wiki/release-notes/v7-3-1) keeps existing sessions. WA2DC retains its own SQLite auth store. The optional Baileys driver import for `better-sqlite3` stays external to both bundles. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
+The [7.4.0 release](https://baileys.wiki/release-notes/v7-4-0) keeps existing sessions. Test migration into `openSqliteAuthStore` from plain and encrypted app databases, interrupted imports, account reset, wrong passphrases and incompatible rollback. Smoke boots open the official store in memory. The optional Baileys driver import for `better-sqlite3` stays external to both bundles. Test a keep-alive timeout (408) through reconnect without clearing credentials. Check sender receipts for both PN and LID addresses, failed delivery receipts, recovered upserts and independent group retries for multiple recipients. Keep exercising [call routing](bridge-constraints.md#live-voice) with sender IDs, known aliases, conflicting claims and unavailable mappings.
 
-The 11 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before cache initialization.
+The 9 named replacements in `scripts/patchBaileys.js` validate all expected sources before writing each changed file once. A duplicate or missing snippet stops installation. Baileys handles QR refresh, pre-auth acknowledgements, newsletter routes, thumbnails, per-payload upload handles and link and quote encoding. The bridge keeps its guarded preview lookup and the video transcode hint. Leave stanza construction to Baileys. Both bundles embed the two baileys-core WASM variants so startup works before cache initialization.
 
 Compatibility coverage includes the following.
 
@@ -133,8 +133,8 @@ Compatibility coverage includes the following.
 - newsletter `live_updates` handled once by the bridge socket listener
 - reactions to mirrored statuses using the stored participant or confirmed self-authorship, including removals and echo suppression
 - acknowledgement-only handling for live and queued top-level statuses, using the single listener added in [upstream PR #2958](https://github.com/WhiskeySockets/Baileys/pull/2958)
-- LID migration probes
-- bounded tctoken indexing/pruning
+- upstream LID diagnostics without raw identifiers. The old logging and newsletter warning patches are retired
+- bounded tctoken pruning with cancellation and server expiry rules
 
 QR registration refresh follows [upstream PR #2765](https://github.com/WhiskeySockets/Baileys/pull/2765): rotate the advertisement secret only for an unpaired QR session, persist it through `creds.update`, and re-render the current reference without advancing refs or resetting the timer. Never log pairing secrets or raw notification nodes.
 
@@ -154,6 +154,6 @@ The Docker build context is an allowlist of runtime source, package manifests, t
 
 ### Dependency review
 
-The lockfile pins the packaging CLI as a development tool. Intel builds target `node26-macos-x64` only. When updating the CLI, verify its fetched Node patch level and re-enable Intel smoke testing in CI. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code.
+The lockfile pins the packaging CLI as a development tool. Intel builds target `node26-macos-x64` only. When updating the CLI, verify its fetched Node patch level and confirm the Intel smoke test runs in CI. The packaging CLI shares the application's tar 8 dependency to avoid the affected tar 7 extraction code.
 
 Keep the Prism Media Opus peer aligned with the direct OpusScript pin. Its declared optional peer range predates the codec used by the bridge. Test both 16 kHz mono and 48 kHz stereo. Leave Baileys’ optional link-preview-js peer uninstalled and external in both bundles. WA2DC uses parse5 directly for preview metadata. Keep the protobuf, ws, lodash, tar-fs and parse5 overrides until all relevant parents resolve compatible patched versions. Check with `npm ls --all` and `npm audit`, including development tools.

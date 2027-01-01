@@ -40,6 +40,7 @@ export async function smokeBinary(executable) {
 			assert.match(output, /Packaged runtime and voice engine verified/u);
 			assert.match(output, /Packaged relay offer verified offline/u);
 			assert.match(output, /Packaged thumbnail and animated sticker verified/u);
+			assert.match(output, /Baileys SQLite verified offline/u);
 			assert.match(output, /Smoke test completed successfully/u);
 			assert.doesNotMatch(output, /Bot exited unexpectedly/u);
 			console.log(name, Math.round(performance.now() - started), "ms");

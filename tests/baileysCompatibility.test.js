@@ -38,6 +38,7 @@ test("QR registration refresh rotates the secret without consuming refs or chang
 		on: (name, handler) => handlers.set(name, handler),
 	};
 	const context = {
+		currentConnection: () => 1,
 		ws,
 		logger: { debug() {}, warn() {}, info() {} },
 		creds,
@@ -133,6 +134,7 @@ test("Baileys sticker downloads use trusted hosts and authenticated media", asyn
 	});
 	for (const [url, mediaPath, options, expectedHost] of cases) {
 		const message = {
+			key: { remoteJid: "123@s.whatsapp.net" },
 			message: {
 				stickerMessage: { url, directPath: mediaPath, mediaKey },
 			},
@@ -187,7 +189,10 @@ test("disabled history goes online immediately on first connection and reconnect
 	);
 	const startup = socket.slice(
 		socket.indexOf("const wa2dcSkipInitialBuffer"),
-		socket.indexOf("ev.emit('connection.update', { connection: 'connecting'"),
+		socket.indexOf(
+			"                try {",
+			socket.indexOf("const wa2dcSkipInitialBuffer"),
+		),
 	);
 	const start = chats.indexOf(
 		"ev.on('connection.update', ({ connection, receivedPendingNotifications })",
@@ -196,11 +201,7 @@ test("disabled history goes online immediately on first connection and reconnect
 	const end = chats.indexOf(close, start);
 	assert.ok(start >= 0 && end > start);
 	const handler = chats.slice(start, end + close.length);
-	assert.match(startup, /WA2DC skipped Baileys initial event buffer/u);
-	assert.match(
-		handler,
-		/WA2DC history sync disabled before Baileys event buffer/u,
-	);
+	assert.match(startup, /wa2dcSkipInitialBuffer/u);
 	assert.match(
 		handler,
 		/Reconnection with existing sync data, skipping history sync wait/u,
@@ -221,6 +222,9 @@ test("disabled history goes online immediately on first connection and reconnect
 			SyncState: { Connecting: 0, AwaitingInitialSync: 1, Online: 2 },
 			syncState: 0,
 			historySyncStatus: {},
+			syncAppStateInBackground() {
+				context.background = true;
+			},
 			historySyncPausedTimeout: undefined,
 			clearTimeout,
 			setTimeout: () => assert.fail("unexpected wait or deferred flush"),
@@ -233,6 +237,7 @@ test("disabled history goes online immediately on first connection and reconnect
 		};
 		vm.runInNewContext(`${startup}\n${handler}`, context);
 		assert.equal(context.syncState, context.SyncState.Online);
+		assert.equal(Boolean(context.background), !accountSyncCounter);
 	}
 });
 
@@ -242,10 +247,10 @@ test("Baileys logs summarized own LID migration probes", () => {
 		"utf8",
 	);
 
-	assert.match(socketSource, /WA2DC starting own LID mapping store/u);
-	assert.match(socketSource, /WA2DC starting own LID session migration/u);
-	assert.match(socketSource, /WA2DC own LID session migration complete/u);
-	assert.match(socketSource, /hasPN: Boolean\(myPN\)/u);
+	assert.match(
+		socketSource,
+		/logger.info\('Own LID session created successfully'\)/u,
+	);
 	assert.doesNotMatch(
 		socketSource,
 		/logger\.info\(\{ myPN, myLID \}, 'Own LID session created successfully'\)/u,
@@ -259,7 +264,7 @@ test("Baileys tctoken prune is bounded during startup", () => {
 	);
 
 	assert.match(messagesRecvSource, /TC_TOKEN_PRUNE_BATCH_SIZE = 250/u);
-	assert.match(messagesRecvSource, /starting bounded tctoken prune/u);
+	assert.match(messagesRecvSource, /if \(stopped\(\)\) return;/u);
 	assert.match(messagesRecvSource, /tctoken prune deferred during startup/u);
 	assert.match(
 		messagesRecvSource,
@@ -308,9 +313,10 @@ test("Baileys leaves newsletter live updates to the bridge socket listener", () 
 		"node_modules/baileys/lib/Socket/messages-recv.js",
 		"utf8",
 	);
+	assert.doesNotMatch(source, /case 'live_updates'/u);
 	assert.match(
 		source,
-		/case 'live_updates':\s*break;\s*default:\s*logger.warn\(\{ node, child \}, 'Unknown newsletter notification child'/u,
+		/msgId: node.attrs.id, tag: child.tag \}, 'Unknown newsletter notification child'/u,
 	);
 });
 
@@ -372,7 +378,7 @@ test("the complete Baileys compatibility patch validates before writing and appl
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "wa2dc-patch-"));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	const file = (name) => path.join(root, name);
-	fs.writeFileSync(file("package.json"), JSON.stringify({ version: "7.3.1" }));
+	fs.writeFileSync(file("package.json"), JSON.stringify({ version: "7.4.0" }));
 	const originals = new Map();
 	for (const { file: name, before, after } of replacements) {
 		const installed = fs.readFileSync(

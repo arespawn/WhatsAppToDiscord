@@ -180,6 +180,7 @@ export class CallBridge {
 			this.manager &&
 			eligible() &&
 			!call.isGroup &&
+			!call.isVoiceChat &&
 			!call.offline &&
 			direct(utils.whatsapp.formatJid(call.from || call.chatId))
 		);
@@ -196,7 +197,13 @@ export class CallBridge {
 		);
 	}
 	async incoming(offer, manager) {
-		if (manager !== this.manager || offer.isGroup || !eligible()) return;
+		if (
+			manager !== this.manager ||
+			offer.isGroup ||
+			offer.isVoiceChat ||
+			!eligible()
+		)
+			return;
 		if (
 			this.unanswered.has(offer.id) ||
 			this.resolving.has(offer.id) ||

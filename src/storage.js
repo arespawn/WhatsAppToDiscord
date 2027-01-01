@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 import discordJs from "discord.js";
+import { openBridgeAuth } from "./auth/sqliteAuthState.js";
 import { normalizeChatLinks } from "./chatLinks.js";
 import { createDiscordClient } from "./clientFactories.js";
 import { normalizeSettings } from "./contracts.js";
@@ -70,6 +71,7 @@ const storage = {
 
 	async close() {
 		await this._saveQueue.catch(() => {});
+		await this.closeAuth();
 		sqliteStore.close();
 		this._initialized = false;
 		this._lastMessagesSnapshot = null;
@@ -267,55 +269,25 @@ const storage = {
 		return operation;
 	},
 
-	async getAuthCredsRaw() {
+	async whatsappAuth() {
 		await this.ensureInitialized();
-		return sqliteStore.getAuthCreds();
-	},
-
-	async setAuthCredsRaw(raw) {
-		await this.ensureInitialized();
-		sqliteStore.setAuthCreds(raw);
-	},
-
-	async listAuthFileKeys(prefix) {
-		await this.ensureInitialized();
-		return sqliteStore.listAuthFileKeys(prefix);
-	},
-
-	async getAuthKeysRaw(fileKeys) {
-		await this.ensureInitialized();
-		return sqliteStore.getAuthKeys(fileKeys);
-	},
-
-	async setAuthKeysRaw(entries) {
-		await this.ensureInitialized();
-		if (!entries || Object.keys(entries).length === 0) {
-			return;
-		}
-		sqliteStore.setAuthKeys(entries);
-	},
-
-	async deleteAuthKeysRaw(fileKeys = []) {
-		await this.ensureInitialized();
-		if (!fileKeys.length) {
-			return;
-		}
-		sqliteStore.deleteAuthKeys(fileKeys);
-	},
-
-	async updateAuthKeysRaw(entries, fileKeys) {
-		await this.ensureInitialized();
-		const hasWrites = Object.keys(entries).length > 0;
-		if (!hasWrites && !fileKeys.length) return;
-		sqliteStore.transaction(() => {
-			if (hasWrites) sqliteStore.setAuthKeys(entries);
-			if (fileKeys.length) sqliteStore.deleteAuthKeys(fileKeys);
+		this._auth ??= openBridgeAuth(sqliteStore, state.logger).catch((error) => {
+			this._auth = null;
+			throw error;
 		});
+		return (await this._auth).account;
+	},
+
+	async closeAuth() {
+		if (!this._auth) return;
+		await (await this._auth).close();
+		this._auth = null;
 	},
 
 	async clearAuthState() {
-		await this.ensureInitialized();
-		sqliteStore.clearAuthState();
+		await this.whatsappAuth();
+		await (await this._auth).reset();
+		await this.closeAuth();
 	},
 };
 

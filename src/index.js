@@ -346,6 +346,20 @@ suppressSecretBearingDependencyConsoleLogs();
 		await whatsappHandler.start();
 		state.logger.info("WhatsApp client started.");
 	} else {
+		// Never touch an operator’s linked account during smoke boot.
+		const { openSqliteAuthStore } = await import("baileys");
+		const smokeStore = await openSqliteAuthStore({
+			dbPath: ":memory:",
+			driver: "node:sqlite",
+		});
+		try {
+			const account = await smokeStore.account("smoke");
+			await account.saveCreds();
+			await account.close();
+		} finally {
+			await smokeStore.close();
+		}
+		state.logger.info("Baileys SQLite verified offline.");
 		state.logger.info("Skipping WhatsApp bootstrap for smoke test.");
 	}
 

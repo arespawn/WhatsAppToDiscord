@@ -6,11 +6,11 @@
 
 ## SQLite persistence contract
 
-Persistent app and WhatsApp authentication state lives in `storage/wa2dc.sqlite`, opened through Node's embedded SQLite API in WAL mode. Legacy flat-file storage is not loaded or migrated, and files such as `storage/settings` or `storage/contacts` do not exist in the current contract.
+Persistent application state lives in `storage/wa2dc.sqlite`, opened through Node's embedded SQLite API in WAL mode. Legacy flat-file storage is not loaded or migrated, and files such as `storage/settings` or `storage/contacts` do not exist in the current contract.
 
 Fixed SQL statements are prepared lazily and reused only for the lifetime of that database connection. Closing the store, including after failed encryption setup, releases the statement cache before another initialization. Statement reuse changes no tables, payload formats, encryption envelopes, or pruning rules.
 
-Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. Existing raw read/write/delete methods remain available. Each message cache write and its pruning run in a single transaction. A pruning failure rolls back the write. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
+Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. The official Baileys store owns these writes. Preserve the claimed socket key store for live operations. Each message cache write and its pruning run in a single transaction. A pruning failure rolls back the write. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
 
 A stream error carrying an `ack` with `class="status"` can receive Baileys' fallback code 500. WA2DC retries this disconnect with the existing SQLite credentials and keys. An actual logout still clears the session for pairing.
 
@@ -18,8 +18,8 @@ Table responsibilities:
 
 - `meta`: storage/encryption metadata
 - `app_state`: JSON/text values for settings, chat links, contact names, recent message mappings, and last timestamp
-- `auth_creds`: the single serialized Baileys credential record, including binary edge routing information when present
-- `auth_keys`: serialized Baileys Signal/auth namespaces keyed by logical filename, including 7.2 message secrets. The adapter lists logical IDs for session and secret cleanup without reading their values.
+- `auth_creds`: legacy import source for credentials
+- `auth_keys`: legacy import source for keys under escaped logical filenames. Both legacy tables are emptied at cutover.
 - `message_store`: TTL-cached message payloads used by edits, polls, pins, original Status key lookups and newsletter sends (also indexed by server ID when resolved)
 
 `CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/contacts avatar set` and `/contacts avatar reset`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
@@ -30,13 +30,19 @@ During startup, a Discord access error leaves the saved chat link in place. Chan
 
 Recent WhatsApp↔Discord message mappings remain JSON-compatible but are managed by a unique-key bounded map. Refreshing an existing pair must not consume additional capacity or evict unrelated mappings. Saves are serialized, include privacy-safe cardinality diagnostics, and recover from the previous in-memory snapshot instead of persisting an unexplained drop of more than half of a non-trivial mapping set.
 
-SQLite may create `wa2dc.sqlite-wal` and `wa2dc.sqlite-shm` while running. Stop WA2DC before filesystem-level backup so the copied database is consistent; copy the complete `storage/` directory rather than selecting individual files.
+## WhatsApp session migration
+
+`storage/baileys.sqlite` is the [Baileys SQL store](https://baileys.wiki/authentication/sql-auth-store) opened with `node:sqlite` and full synchronous writes. It holds a single named account. A SQLite exclusive transaction on `storage/baileys.lock` protects the two files from concurrent WA2DC writers. Leave the lock file in place. The OS releases the lock on exit.
+
+The app database keeps a `baileys-store-v1` metadata record. Pending imports bind a unique account ID to a fingerprint of the original auth rows. Before socket startup, import the linked device offline, reopen and verify its identity, pre-keys and sync keys. Baileys normalizes address mappings and regenerates the device’s own sender keys. Atomically mark the account active and retire the original rows. A retry can verify a completed copy. Reject mismatched or missing state. An explicit reset marks the account for deletion before removing it and starting pairing again.
+
+Both databases may have `-wal` and `-shm` sidecars. Stop WA2DC before filesystem-level backup so the copied database is consistent; copy the complete `storage/` directory rather than selecting individual files.
 
 On `SIGINT` or `SIGTERM`, WA2DC blocks reconnect work, independently quiesces download and WhatsApp ingress, and saves current app state before attempting its bounded Discord shutdown report. It then destroys Discord, saves once more, and closes SQLite last. Every stage has a deadline, so a stuck transport cannot prevent the final save/close attempt; operators should continue to stop WA2DC normally before copying storage.
 
 ## Encryption behavior
 
-`WA2DC_DB_PASSPHRASE` enables encryption of stored payload values when present at first database creation. The metadata needed to identify/derive the encrypted format remains readable. Setting a passphrase for an existing unencrypted database is ignored rather than silently converting it.
+`WA2DC_DB_PASSPHRASE` enables encryption of app database payload values only. WhatsApp auth in `baileys.sqlite` is unencrypted. App encryption is enabled when present at first database creation. The metadata needed to identify/derive the encrypted format remains readable. Setting a passphrase for an existing unencrypted database is ignored rather than silently converting it.
 
 An encrypted database fails startup when the passphrase is missing or wrong. The store closes its handle on that failure, so a later `init()` in the same process fails the same way instead of reusing the open database with encryption disabled. There is no recovery path without the original passphrase and a valid database backup.
 
@@ -59,7 +65,7 @@ Packaged installations store disposable, versioned dependency trees in the [plat
 
 A temporary PID file per running worker protects active cache directories. On startup, WA2DC can remove inactive copies for the same platform and architecture after 30 days. It keeps the most recently used alternative for rollback.
 
-Beside the executable, `.oldVersion` retains the previous binary and `.oldVersion.embedded` identifies backups that carry their own libraries. These backups ignore stale `runtime.oldVersion/` folders. Older installations can retain a paired `runtime.oldVersion/` for rollback. After verification, startup removes an adjacent `runtime/` only when its sole file is the exact compatibility marker for that release and platform. User folders and full legacy installations are left alone.
+Beside the executable, `.oldVersion` retains the previous binary and `.oldVersion.embedded` identifies backups that carry their own libraries. After the auth store is created, rollback requires the `embedded-sqlite-auth-v1` marker written by a compatible updater. These backups ignore stale `runtime.oldVersion/` folders. Older installations can retain a paired `runtime.oldVersion/` for rollback. After verification, startup removes an adjacent `runtime/` only when its sole file is the exact compatibility marker for that release and platform. User folders and full legacy installations are left alone.
 
 Update archives and extraction directories are created under the operating-system temporary directory and cleaned on success/failure paths.
 WhatsApp attachments bound for Discord are also staged under the operating-system temporary directory before upload. Each upload batch gets a private directory; files remain only through Discord retries and are removed on success, fallback, failure, or graceful shutdown.
@@ -72,7 +78,7 @@ Changing the location, lifecycle, format, or meaning of any artifact requires up
 On non-Windows platforms, code explicitly enforces:
 
 - `storage/`: `0700`
-- `storage/wa2dc.sqlite`: `0600`
+- `storage/wa2dc.sqlite`, `storage/baileys.sqlite` and `storage/baileys.lock` use `0600`
 - crash-report canonical, temporary, and pending spool files: `0600`
 - directories created for local downloads: `0700`
 - downloaded media files: `0600`
@@ -97,4 +103,4 @@ The SQLite app-state keys `callGreeting.live` and `callGreeting.reply` hold opti
 
 ## Shared actions
 
-Settings store one optional Discord role ID in `ActionOperatorRole` and an independent `GroupSuspensionAlerts` boolean, enabled by default. Poll and event state, including recent responses and the Discord post type, shares the existing bounded SQLite message store. Message actions can expire before a Discord post disappears. WhatsApp keep and unkeep do not extend local retention. App-state key versions use Baileys' suffixed key IDs in the existing auth table.
+Settings store one optional Discord role ID in `ActionOperatorRole` and an independent `GroupSuspensionAlerts` boolean, enabled by default. Poll and event state, including recent responses and the Discord post type, shares the existing bounded SQLite message store. Message actions can expire before a Discord post disappears. WhatsApp keep and unkeep do not extend local retention. App-state key versions use Baileys' suffixed key IDs in the Baileys store.

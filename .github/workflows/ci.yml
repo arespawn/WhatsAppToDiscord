@@ -80,12 +80,13 @@ jobs:
           finally {
             Pop-Location
           }
-      - name: Smoke test native SEA executable
-        if: runner.os != 'macOS'
+      - name: Smoke test native executable
         run: npm run build:bin:smoke
-      - name: Report Intel packaging block
-        if: runner.os == 'macOS'
-        run: echo "::warning::Intel executable blocked pending a patched Yao Node 26 build. Release packaging remains mandatory."
+      - name: Check SQLite migration in the production image
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          docker build --tag wa2dc-test .
+          docker run --rm --network none -v "$PWD/tests:/usr/local/WA2DC/tests:ro" wa2dc-test node --test tests/sqliteAuthState.test.js
 
   promotion:
     if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'next'

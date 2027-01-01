@@ -69,7 +69,7 @@ await esbuild.build({
 	minifySyntax: true,
 	platform: "node",
 	format: esm ? "esm" : "cjs",
-	// The optional Baileys auth helper imports this driver. WA2DC owns its SQLite store.
+	// Baileys uses node:sqlite. Keep its unused optional driver external.
 	external: ["better-sqlite3", "link-preview-js", ...(esm ? ["sharp"] : [])],
 	...(!esm && { alias: { sharp: "./src/internal/packagedSharp.js" } }),
 	target: "node26",

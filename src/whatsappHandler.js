@@ -1,11 +1,11 @@
 import { DisconnectReason } from "baileys";
-import useSQLiteAuthState from "./auth/sqliteAuthState.js";
 import { calls } from "./calls/bridge.js";
 import { createWhatsAppClient, getBaileysVersion } from "./clientFactories.js";
 import groupMetadataCache from "./groupMetadataCache.js";
 import { createGroupRefreshScheduler } from "./groupMetadataRefresh.js";
 import { withPollSecret } from "./pollUtils.js";
 import state from "./state.js";
+import storage from "./storage.js";
 import utils from "./utils.js";
 import {
 	clearBrowserProfileHealthyTimer,
@@ -124,7 +124,8 @@ const connectToWhatsApp = async (retry = 1) => {
 	logWhatsAppStartupMemoryProbe("after-whatsapp-socket-create", {
 		browserProfile: serializeWhatsAppBrowserProfile(currentWhatsAppBrowser),
 	});
-	client.authState = authState;
+	// The official store binds writes to this socket’s claimed key store.
+	client.authState ??= authState;
 	state.waConnection = {
 		browserProfile: serializeWhatsAppBrowserProfile(currentWhatsAppBrowser),
 		connection: null,
@@ -144,7 +145,13 @@ const connectToWhatsApp = async (retry = 1) => {
 			...(state.waConnection || {}),
 			registered: authState?.creds?.registered ?? null,
 		};
-		return typeof saveState === "function" ? saveState() : undefined;
+		try {
+			await saveState?.();
+		} catch {
+			state.logger?.error(
+				"Could not save WhatsApp credentials. Check storage before restarting.",
+			);
+		}
 	};
 	const { onEvent, onSocket } = createSocketListeners(client, () =>
 		groupRefreshScheduler.clearAll(),
@@ -241,6 +248,12 @@ const connectToWhatsApp = async (retry = 1) => {
 					}
 					return;
 				}
+				if (statusCode === DisconnectReason.connectionReplaced) {
+					await sendControlMessage(
+						"Another socket took over this WhatsApp account. Stop the other client before restarting WA2DC.",
+					);
+					return;
+				}
 				const delayMs = getReconnectDelayMs(retry);
 				const humanReason = missedStatusAck
 					? "missed status acknowledgment"
@@ -313,7 +326,7 @@ const connectToWhatsApp = async (retry = 1) => {
 const actions = {
 	dispose: disposeSocketListeners,
 	async start() {
-		let baileyState = await useSQLiteAuthState();
+		let baileyState = await storage.whatsappAuth();
 		let storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
 		let pairingCodeBrowserProfile =
 			await readWhatsAppPairingCodeBrowserProfile();
@@ -353,7 +366,7 @@ const actions = {
 						"Failed to send WhatsApp browser profile reset notice.",
 					);
 				});
-			baileyState = await useSQLiteAuthState();
+			baileyState = await storage.whatsappAuth();
 			storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
 			pairingCodeBrowserProfile = await readWhatsAppPairingCodeBrowserProfile();
 			currentWhatsAppBrowser = selectWhatsAppBrowserProfile({

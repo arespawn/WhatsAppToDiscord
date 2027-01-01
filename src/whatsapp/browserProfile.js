@@ -90,7 +90,8 @@ export const shouldResetWhatsAppAuthForBrowserProfile = ({
 		return false;
 	}
 	if (!Array.isArray(storedProfile) || storedProfile.length === 0) {
-		return true;
+		// Older linked accounts may predate the browser marker.
+		return !(creds.me?.id && creds.account);
 	}
 	return JSON.stringify(storedProfile) !== JSON.stringify(currentProfile);
 };

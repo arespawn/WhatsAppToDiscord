@@ -389,6 +389,7 @@ test("WhatsApp view once media flag is sent to Discord as a spoiler attachment",
 				message: {
 					imageMessage: {
 						mimetype: "image/jpeg",
+						mediaKey: Buffer.alloc(32, 1),
 						fileLength: 2,
 						viewOnce: true,
 					},

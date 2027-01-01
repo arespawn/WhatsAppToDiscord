@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { downloadContentFromMessage, getHttpStream } from "baileys";
+import {
+	downloadContentFromMessage,
+	downloadMediaMessage,
+	getHttpStream,
+} from "baileys";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 
@@ -107,7 +111,7 @@ test("GIF and MP3 input overflows preserve the large-file and local-download fal
 		state.settings = settings;
 		state.waClient = client;
 	});
-	state.waClient = { updateMediaMessage: async () => {} };
+	state.waClient = { downloadMediaMessage, updateMediaMessage: async () => {} };
 	for (const type of ["video", "audio"]) {
 		const encrypted = await encryptTestMedia(Buffer.alloc(64, 1), type);
 		t.mock.method(globalThis, "fetch", async (_, options) => {

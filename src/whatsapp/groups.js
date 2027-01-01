@@ -1,72 +1,108 @@
 import groupMetadataCache from "../groupMetadataCache.js";
 import state from "../state.js";
-import utils from "../utils.js";
 
-const cacheGroupMetadata = (metadata, client) => {
-	const normalizedJid = utils.whatsapp.formatJid(metadata?.id);
-	if (!normalizedJid) {
-		return;
-	}
-	groupMetadataCache.set(normalizedJid, metadata);
-	if (metadata.subject) {
-		state.contacts[normalizedJid] = metadata.subject;
-		client.contacts[normalizedJid] = metadata.subject;
-	}
-};
+const active = (client) =>
+	state.waClient === client &&
+	!state.shutdownRequested &&
+	client.ws?.isOpen !== false &&
+	state.waConnection?.connection !== "close";
 
-const groupRefreshLastRun = new Map();
-const refreshGroupMetadata = async (client, groupId) => {
-	const normalizedId = utils.whatsapp.formatJid(groupId);
-	if (!normalizedId) {
-		return null;
+function cacheGroupMetadata(id, metadata, client) {
+	if (metadata?.id !== id || !active(client)) return false;
+	const { participants, size, subject } = metadata;
+	if (subject) {
+		state.contacts[id] = subject;
+		if (client.contacts) client.contacts[id] = subject;
 	}
-	const now = Date.now();
-	const last = groupRefreshLastRun.get(normalizedId) || 0;
-	const minGapMs = 30 * 1000;
-	if (now - last < minGapMs) {
-		return null;
-	}
-	groupRefreshLastRun.set(normalizedId, now);
-	try {
-		groupMetadataCache.invalidate(normalizedId);
-		const metadata = await client.groupMetadata(normalizedId);
-		cacheGroupMetadata(metadata, client);
-		return metadata;
-	} catch (err) {
-		const isRateLimit =
-			err?.message?.includes("rate-overlimit") || err?.data === 429;
-		const level = isRateLimit ? "debug" : "warn";
-		state.logger?.[level]?.(
-			{ err, groupId: normalizedId },
-			"Failed to refresh group metadata",
-		);
-		if (isRateLimit) {
-			groupRefreshLastRun.set(normalizedId, now + minGapMs);
-		}
-		return null;
-	}
-};
-
-const patchGroupMetadataForCache = (client) => {
 	if (
-		!client ||
-		client.__wa2dcGroupCachePatched ||
-		typeof client.groupMetadata !== "function"
-	) {
-		return;
-	}
-	const baseGroupMetadata = client.groupMetadata.bind(client);
-	client.groupMetadata = async (...args) => {
-		const metadata = await baseGroupMetadata(...args);
-		cacheGroupMetadata(metadata, client);
-		return metadata;
-	};
-	client.__wa2dcGroupCachePatched = true;
-};
+		!Array.isArray(participants) ||
+		!participants.length ||
+		(size != null && Number(size) !== participants.length) ||
+		participants.some((member) => !member?.id)
+	)
+		return false;
+	groupMetadataCache.set(id, metadata);
+	return true;
+}
 
-export {
-	cacheGroupMetadata,
-	groupRefreshLastRun,
-	patchGroupMetadataForCache,
-	refreshGroupMetadata,
-};
+const rateLimited = (status) =>
+	String(status) === "429" || status === "rate-overlimit";
+
+// A permission check always goes to WhatsApp, even on a cache hit.
+// Only background refreshes share the timer and cooldown.
+export function createGroupRefresh(client) {
+	const fetchOne = client.groupMetadata?.bind(client);
+	async function queryOne(id, current, ...args) {
+		const read = groupMetadataCache.beginRead(id);
+		try {
+			const metadata = await fetchOne(id, ...args);
+			const complete =
+				current() && read.current() && cacheGroupMetadata(id, metadata, client);
+			return { metadata, complete };
+		} finally {
+			read.finish();
+		}
+	}
+	if (fetchOne) {
+		client.groupMetadata = async (id, ...args) =>
+			(await queryOne(id, () => true, ...args)).metadata;
+	}
+	return async (ids, current) => {
+		if (!active(client)) return;
+		try {
+			if (ids.length > 1) return await queryBatch(client, ids, current);
+			const { complete } = await queryOne(ids[0], current);
+			if (!complete && current() && active(client)) return { retry: ids };
+		} catch (error) {
+			if (!current() || !active(client)) return;
+			const limited =
+				rateLimited(
+					error?.output?.statusCode ?? error?.data ?? error?.status,
+				) || error?.message?.includes("rate-overlimit");
+			state.logger?.[limited ? "debug" : "warn"]?.(
+				{ count: ids.length },
+				"Failed to refresh group metadata",
+			);
+			return { rateLimited: limited };
+		}
+	};
+}
+
+async function queryBatch(client, ids, current) {
+	const reads = new Map(
+		ids.map((id) => [id, groupMetadataCache.beginRead(id)]),
+	);
+	try {
+		const {
+			groups,
+			errors = [],
+			truncated = [],
+			missing = [],
+		} = await client.groupMetadataBatch(ids);
+		if (!current() || !active(client)) return;
+		const failed = new Map(errors.map(({ jid, status }) => [jid, status]));
+		const incomplete = new Set([
+			...missing,
+			...truncated.map((entry) => entry.jid),
+		]);
+		const retry = [];
+		for (const [id, read] of reads) {
+			if (!read.current()) continue;
+			if (failed.has(id)) {
+				const status = failed.get(id);
+				if (rateLimited(status) || Number(status) >= 500) retry.push(id);
+			} else if (
+				incomplete.has(id) ||
+				!cacheGroupMetadata(id, groups?.[id], client)
+			) {
+				retry.push(id);
+			}
+		}
+		return {
+			retry,
+			rateLimited: errors.some((entry) => rateLimited(entry.status)),
+		};
+	} finally {
+		for (const read of reads.values()) read.finish();
+	}
+}

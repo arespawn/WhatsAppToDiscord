@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { downloadMediaMessage } from "baileys";
 import { isThreadChatLink } from "../chatLinks.js";
 import { ensureDiscordSpoilerFileName } from "../internal/filenames.js";
 import { asLower, includesHint } from "../internal/strings.js";
@@ -9,6 +8,7 @@ import {
 	stageWhatsAppDiscordAttachments,
 } from "../internal/whatsappDiscordMediaStaging.js";
 import state from "../state.js";
+import { downloadWhatsAppMedia } from "../whatsapp/attachments.js";
 import {
 	attachWebhookChatMetadata,
 	buildStoredChatLink,
@@ -200,17 +200,7 @@ const createWebhooks = (whatsapp) => {
 				if (incomingFiles.some(isLazyWhatsAppDiscordAttachment)) {
 					const staged = await stageWhatsAppDiscordAttachments(incomingFiles, {
 						download:
-							internalOptions.downloadWhatsAppMedia ||
-							((file, { signal }) =>
-								downloadMediaMessage(
-									file.downloadCtx,
-									"stream",
-									{ options: { signal } },
-									{
-										logger: state.logger,
-										reuploadRequest: state.waClient?.updateMediaMessage,
-									},
-								)),
+							internalOptions.downloadWhatsAppMedia || downloadWhatsAppMedia,
 						maxBytes: state.settings.DiscordFileSizeLimit,
 						timeoutMs: internalOptions.mediaDownloadTimeoutMs,
 						logger: state.logger,

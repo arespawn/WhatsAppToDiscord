@@ -32,6 +32,10 @@ WhatsApp contacts may be represented by PN JIDs, LIDs, or discovered PN↔LID pa
 
 Do not hardcode a contact as exclusively `@s.whatsapp.net` or `@lid`. Identity-aware behavior includes chat links, whitelists, mention links, sender tracking, contact naming, and quoted-message attribution.
 
+Display “You” only for an exact match against the linked account’s phone JID or LID after validating and normalizing both with `directUser`. Never infer an alias from a shared digit prefix or from matching digits on different servers.
+
+Group changes, participant events and `groups.dirty` invalidate rosters immediately. One queue per socket combines changed IDs for 750 ms and uses `groupMetadataBatch` for bursts. Retry incomplete groups individually once after the 30-second cooldown. Rate limits pause background queries for 60 seconds. Only complete rosters from current requests populate the five-minute cache. Permission checks still fetch fresh metadata, and lightweight resync only updates names.
+
 ## Routing gates
 
 Every new message/event flow must preserve:
@@ -64,6 +68,7 @@ Custom Discord avatars resolve from the sender JID, including group participants
 - Bound WhatsApp-to-Discord attachment batches with `WhatsAppDiscordMediaBurstSize`; never exceed Discord's 10-file upload limit.
 - Keep ordinary WhatsApp media lazy until Discord send time. Stage attachments sequentially into private temporary files, enforce `DiscordFileSizeLimit` against actual bytes, and retry from those replayable files instead of reopening WhatsApp streams.
 - Apply a 60-second timeout to each WhatsApp media download and to Discord REST requests. A failed attachment must not discard successful siblings: upload the remainder with a notice, or preserve the message text and emit the check-WhatsApp fallback when none can be staged.
+- Use the active socket’s `downloadMediaMessage` with the original message and cancellation signal for staging, conversion and local downloads. Let Baileys request re-upload once for eligible 404/410 responses. Never retry stream failures or channel downloads. For keyless channel files require an original newsletter envelope, full media path and 32-byte SHA-256 digest. Consume the entire stream before publishing so late digest failures discard the file.
 - Propagate download cancellation to the HTTP request and destroy the HTTP source when its decrypt stream closes or fails. The pinned Baileys patch owns that stream lifecycle and cancels unused error-response bodies.
 - GIF and opted-in MP3 conversions enforce the configured upload limit while reading input and collecting converted output. Oversized converted output falls back to the original media; oversized input follows the normal local-download/size-notice policy. Discord audio and sticker HTTP reads enforce their existing 25 MiB and 8 MiB limits while streaming and cancel unused bodies.
 - Keep `@discordjs/rest` on its native request/response strategy and give both the main client and standalone stored-webhook clients a shared, explicit Undici 6 agent. The process also loads newer Undici majors through link preview handling; allowing those packages to replace the global dispatcher underneath Discord REST can leave multipart bodies unsent. Record WhatsApp↔Discord mappings before attempting announcement-channel crossposts, and run crossposts as error-contained follow-up work so publication delays cannot suppress mappings or block later bridge messages.

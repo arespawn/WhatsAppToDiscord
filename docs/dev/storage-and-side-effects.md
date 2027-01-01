@@ -76,6 +76,8 @@ Outbound newsletter media uses temporary raw upload files, removed after upload 
 
 Changing the location, lifecycle, format, or meaning of any artifact requires updates here and in public configuration/troubleshooting docs.
 
+Local downloads stream into a private `.wa2dc-*` directory inside the configured download directory. WhatsApp files must match the validated declared byte length. After verification, a hard link publishes the complete file without replacing an existing name. Filesystems without hard links use an exclusive copy of the verified file. Cleanup removes the temporary directory on success or error. Forced termination can leave a private partial file there. Never serve or advertise those staging paths.
+
 ## Explicit permission enforcement
 
 On non-Windows platforms, code explicitly enforces:

@@ -1,8 +1,8 @@
 import { getChatTargetChannelId } from "../chatLinks.js";
+import groupMetadataCache from "../groupMetadataCache.js";
 import { directUser, localAlias } from "../internal/directUser.js";
 import state from "../state.js";
 import utils from "../utils.js";
-import { cacheGroupMetadata } from "./groups.js";
 import { allowsWhatsAppToDiscord } from "./routing.js";
 
 const migrateLegacyChats = async (client) => {
@@ -41,16 +41,8 @@ const migrateLegacyChats = async (client) => {
 
 function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 	const contactUpdater = utils.whatsapp.updateContacts.bind(utils.whatsapp);
-	[
-		"chats.set",
-		"contacts.set",
-		"chats.upsert",
-		"chats.update",
-		"groups.upsert",
-		"groups.update",
-	].forEach((eventName) => {
-		onEvent(eventName, contactUpdater);
-	});
+	onEvent("chats.upsert", contactUpdater);
+	onEvent("chats.update", contactUpdater);
 
 	// Baileys folds a removal into an upsert if both arrived in the same batch.
 	const pendingRemovals = new Set();
@@ -114,30 +106,32 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 				: "WhatsApp restored this group.",
 		});
 	}
-	onEvent("groups.upsert", async (groups) => {
-		const list = Array.isArray(groups) ? groups : [groups];
-		for (const group of list) {
-			cacheGroupMetadata(group, client);
-			groupRefreshScheduler.schedule(group.id);
+	function changed(id) {
+		if (
+			state.waClient !== client ||
+			typeof id !== "string" ||
+			!id.endsWith("@g.us")
+		)
+			return;
+		groupMetadataCache.invalidate(id);
+		groupRefreshScheduler.schedule(id);
+	}
+	function updateGroups(updates, notify) {
+		if (state.waClient !== client) return;
+		for (const group of Array.isArray(updates) ? updates : [updates]) {
+			if (typeof group?.id !== "string" || !group.id.endsWith("@g.us"))
+				continue;
+			changed(group.id);
+			contactUpdater([group]);
+			if (notify) notifySuspension(group);
 		}
+	}
+	onEvent("groups.upsert", (groups) => updateGroups(groups, false));
+	onEvent("groups.update", (groups) => updateGroups(groups, true));
+	onEvent("groups.dirty", (ids) => {
+		for (const id of ids) changed(id);
 	});
-
-	onEvent("groups.update", async (updates = []) => {
-		const list = Array.isArray(updates) ? updates : [updates];
-		for (const update of list) {
-			if (!update?.id) continue;
-			notifySuspension(update);
-			if (update.subject) {
-				cacheGroupMetadata({ id: update.id, subject: update.subject }, client);
-			}
-			groupRefreshScheduler.schedule(update.id);
-		}
-	});
-
-	onEvent("group-participants.update", async (event) => {
-		if (!event?.id) return;
-		groupRefreshScheduler.schedule(event.id);
-	});
+	onEvent("group-participants.update", (event) => changed(event?.id));
 
 	onEvent("lid-mapping.update", ({ lid, pn }) => {
 		const normalizedLid = utils.whatsapp.formatJid(lid);

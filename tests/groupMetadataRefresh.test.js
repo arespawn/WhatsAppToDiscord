@@ -1,26 +1,157 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
+import cache from "../src/groupMetadataCache.js";
 import { createGroupRefreshScheduler } from "../src/groupMetadataRefresh.js";
+import state from "../src/state.js";
+import { registerContacts } from "../src/whatsapp/contacts.js";
+import { createGroupRefresh } from "../src/whatsapp/groups.js";
 
-test("Group refresh scheduler debounces per JID and can be cleared", async () => {
-	let calls = [];
+const a = "111@g.us";
+const b = "222@g.us";
+const roster = (id) => ({
+	id,
+	subject: "Group",
+	participants: [{ id: "123@lid" }],
+});
+
+function fixture(t, overrides = {}) {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const previous = { waClient: state.waClient, contacts: state.contacts };
+	const events = {};
+	const singles = [];
+	const batches = [];
+	state.contacts = {};
+	const client = {
+		contacts: state.contacts,
+		ws: { isOpen: true },
+		async groupMetadata(id) {
+			singles.push(id);
+			return roster(id);
+		},
+		async groupMetadataBatch(ids) {
+			batches.push(ids);
+			return { groups: Object.fromEntries(ids.map((id) => [id, roster(id)])) };
+		},
+		...overrides,
+	};
+	state.waClient = client;
 	const scheduler = createGroupRefreshScheduler({
-		refreshFn: async (jid) => calls.push(jid),
-		delayMs: 20,
+		refreshFn: createGroupRefresh(client),
 	});
+	registerContacts({
+		client,
+		onEvent(name, fn) {
+			assert.ok(!events[name]);
+			events[name] = fn;
+		},
+		groupRefreshScheduler: scheduler,
+	});
+	t.after(() => {
+		scheduler.clearAll();
+		cache.clear();
+		Object.assign(state, previous);
+	});
+	const advance = async (ms) => {
+		t.mock.timers.tick(ms);
+		await setImmediate();
+	};
+	return { events, scheduler, singles, batches, advance, client };
+}
 
-	scheduler.schedule("abc");
-	scheduler.schedule("abc");
-	scheduler.schedule("def");
-	assert.equal(calls.length, 0);
+test("dirty groups, renames and membership changes invalidate immediately and batch once", async (t) => {
+	const { events, advance, batches, client, singles } = fixture(t);
+	assert.equal(events["contacts.set"], undefined);
+	assert.equal(events["chats.set"], undefined);
+	cache.set(a, roster(a));
+	cache.set(b, roster(b));
+	events["groups.update"]([{ id: a, subject: "New name" }]);
+	assert.equal(state.contacts[a], "New name");
+	assert.equal(cache.get(a), undefined);
+	events["group-participants.update"]({ id: b });
+	assert.equal(cache.get(b), undefined);
+	events["groups.dirty"]([a, b, a, "123@lid"]);
+	await advance(750);
+	assert.deepEqual(batches, [[a, b]]);
+	assert.deepEqual(cache.get(b), roster(b));
+	await client.groupMetadata(b);
+	assert.deepEqual(singles, [b]);
+});
 
-	await delay(30);
-	assert.deepEqual(calls.sort(), ["abc", "def"]);
+test("incomplete responses retry only affected groups, paced after the rate limit", async (t) => {
+	const c = "333@g.us",
+		d = "444@g.us",
+		e = "555@g.us",
+		f = "666@g.us";
+	const { events, advance, singles } = fixture(t, {
+		async groupMetadataBatch() {
+			return {
+				groups: { [a]: roster(a), [b]: { ...roster(b), size: 2 } },
+				truncated: [{ jid: c, size: 20 }],
+				missing: [d],
+				errors: [
+					{ jid: e, status: "403" },
+					{ jid: f, status: "429" },
+				],
+			};
+		},
+	});
+	events["groups.dirty"]([a, b, c, d, e, f]);
+	await advance(750);
+	assert.ok(cache.get(a));
+	assert.equal(cache.get(b), undefined);
+	await advance(59_999);
+	assert.deepEqual(singles, []);
+	await advance(1);
+	for (let i = 0; i < 4; i++) await advance(750);
+	assert.deepEqual(singles, [b, c, d, f]);
+	assert.ok(cache.get(b));
+	assert.equal(cache.get(e), undefined);
+});
 
-	calls = [];
-	scheduler.schedule("xyz");
+test("a rename during a batch supersedes that reply and queues a fresh read after cooldown", async (t) => {
+	const pending = Promise.withResolvers();
+	const { events, advance, singles } = fixture(t, {
+		groupMetadataBatch: () => pending.promise,
+	});
+	events["groups.dirty"]([a, b]);
+	await advance(750);
+	events["groups.update"]([{ id: a, subject: "Renamed" }]);
+	pending.resolve({ groups: { [a]: roster(a), [b]: roster(b) } });
+	await advance(0);
+	assert.equal(state.contacts[a], "Renamed");
+	assert.equal(cache.get(a), undefined);
+	assert.ok(cache.get(b));
+	await advance(29_999);
+	assert.deepEqual(singles, []);
+	await advance(1);
+	assert.deepEqual(singles, [a]);
+});
+
+test("disposal drops scheduled work and ignores a pending single reply", async (t) => {
+	const pending = Promise.withResolvers();
+	const { events, scheduler, advance } = fixture(t, {
+		groupMetadata: () => pending.promise,
+	});
+	events["groups.dirty"]([a]);
+	await advance(750);
+	events["groups.dirty"]([b]);
 	scheduler.clearAll();
-	await delay(30);
-	assert.equal(calls.length, 0);
+	pending.resolve(roster(a));
+	await advance(31_000);
+	assert.equal(cache.get(a), undefined);
+	assert.equal(scheduler._size(), 0);
+});
+
+test("disconnected or replaced sockets cannot refresh or cache a late permission read", async (t) => {
+	const { events, client, advance, batches } = fixture(t);
+	client.ws.isOpen = false;
+	events["groups.dirty"]([a, b]);
+	await advance(750);
+	assert.deepEqual(batches, []);
+	client.ws.isOpen = true;
+	const request = client.groupMetadata(a);
+	state.waClient = {};
+	await request;
+	assert.equal(cache.get(a), undefined);
 });

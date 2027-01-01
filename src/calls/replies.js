@@ -32,7 +32,8 @@ export async function sendMissedReply(socket, s, c) {
 	const messageId = generateMessageIDV2(socket.user.id);
 	// Reserve before the first await, so duplicate events and rapid redials cannot race.
 	for (const id of ids) entries[id] = now + c.cooldownMinutes * 60000;
-	sqliteStore.setAppState(key, JSON.stringify(entries));
+	const pending = sqliteStore.setAppState(key, JSON.stringify(entries));
+	if (pending) await pending;
 	state.sentMessages.add(messageId);
 	setTimeout(() => state.sentMessages.delete(messageId), 300000).unref();
 	try {

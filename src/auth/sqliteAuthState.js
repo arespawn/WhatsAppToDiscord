@@ -5,9 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import { BufferJSON, openSqliteAuthStore, proto } from "baileys";
 
 const META = "baileys-store-v1";
-const recovery = () =>
+export const recovery = () =>
 	new Error(
-		"WhatsApp storage is incomplete or mismatched. Stop WA2DC and check both SQLite files in storage before restarting. No pairing was started.",
+		"WhatsApp storage is incomplete or mismatched. Stop WA2DC and check the SQLite files and migration state in storage before restarting. No pairing was started.",
 	);
 
 function decode(raw) {
@@ -69,7 +69,7 @@ export function legacyState(db) {
 	};
 }
 
-async function protectFile(file, create = false) {
+export async function protectFile(file, create = false) {
 	const stat = await fs.lstat(file).catch((err) => {
 		if (err.code !== "ENOENT") throw err;
 	});
@@ -121,7 +121,7 @@ async function verifyImport(account, source) {
 	}
 }
 
-async function initialize(db, dbPath, logger) {
+export async function initialize(db, dbPath, logger) {
 	let marker = decode(db.getMeta(META));
 	const present = await protectFile(dbPath);
 	for (const suffix of ["-wal", "-shm", "-journal"]) {
@@ -186,7 +186,7 @@ async function initialize(db, dbPath, logger) {
 			});
 			if (source)
 				logger?.info?.(
-					"Migrated WhatsApp authentication to storage/baileys.sqlite. Protect this file separately from app database encryption.",
+					"Migrated WhatsApp authentication to storage/baileys.sqlite. Protect the entire file. Session keys use standard SQLite.",
 				);
 		}
 		return { account, store, id };
@@ -196,37 +196,44 @@ async function initialize(db, dbPath, logger) {
 	}
 }
 
-// A separate SQLite lock spans the two databases, including crash recovery.
-// The OS releases it on exit. Never unlink the lock while another process waits.
-export async function openBridgeAuth(db, logger) {
-	const dir = db.getStorageDir();
-	const lockPath = path.join(dir, "baileys.lock");
-	await protectFile(lockPath, true);
-	const lock = new DatabaseSync(lockPath);
+// Keep the same OS lock as beta.5 for the entire application lifetime.
+export async function acquireLock(dir) {
+	const file = path.join(dir, "baileys.lock");
+	await protectFile(file, true);
+	const lock = new DatabaseSync(file);
 	try {
 		lock.exec("BEGIN EXCLUSIVE");
-		const { account, store, id } = await initialize(
-			db,
-			path.join(dir, "baileys.sqlite"),
-			logger,
-		);
+		return lock;
+	} catch (error) {
+		lock.close();
+		throw error;
+	}
+}
+
+export async function openBridgeAuth(db, logger) {
+	if (!db._lock || db._claimed) throw new Error("WhatsApp storage is locked");
+	db._claimed = true;
+	try {
+		const { account, store, id } = await initialize(db, db.getDbPath(), logger);
 		return {
 			account,
 			async reset() {
-				db.authTransition(() =>
-					db.setMeta(META, JSON.stringify({ phase: "reset", id })),
+				await db.write(() =>
+					db.transaction(() => {
+						db.setMeta(META, JSON.stringify({ phase: "reset", id }));
+						db.resetAccountCache();
+					}),
 				);
 				await store.deleteAccount(id);
 			},
 			async close() {
-				// If flushing fails, retain ownership so close() can be retried.
 				await account.close();
 				await store.close();
-				lock.close();
+				db._claimed = false;
 			},
 		};
 	} catch (error) {
-		lock.close();
+		db._claimed = false;
 		throw error;
 	}
 }

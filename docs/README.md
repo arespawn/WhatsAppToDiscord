@@ -37,7 +37,7 @@ See [Privacy and Data Handling](privacypolicy.txt) and [Troubleshooting & FAQ](f
 
 ## Persistence
 
-WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups. Legacy flat files are not loaded or migrated. Stop WA2DC before copying the `storage/` directory for backup, and retain the original database passphrase with encrypted backups.
+WA2DC uses one live database, `storage/baileys.sqlite`. **WhatsApp session keys remain unencrypted.** Optional `WA2DC_DB_PASSPHRASE` protection covers application payloads only. Restrict access to the entire directory and use encrypted disks and backups. Legacy flat files are not loaded or migrated. Stop WA2DC before copying the `storage/` directory for backup, and retain the original database passphrase with encrypted backups.
 
 ## Updates
 

@@ -34,7 +34,7 @@ Start with the documentation at [arespawn.com](https://arespawn.com/):
 
 ## Data and security
 
-WA2DC runs on your host, but bridging necessarily sends messages and media through WhatsApp and Discord. App data stays in `storage/wa2dc.sqlite`. WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups. See the [upgrade instructions](docs/setup.md#upgrading-to-the-baileys-sqlite-store).
+WA2DC runs on your host, but bridging necessarily sends messages and media through WhatsApp and Discord. WA2DC uses one live database, `storage/baileys.sqlite`. **WhatsApp session keys remain unencrypted.** Optional `WA2DC_DB_PASSPHRASE` protection covers application payloads only. Restrict access to the entire directory and use encrypted disks and backups. See the [upgrade instructions](docs/setup.md#upgrading-to-the-baileys-sqlite-store).
 
 Keep the Discord control channel private, restrict bridged channels with Discord permissions, protect `.env` and `storage/`, and never share tokens, QR codes, session data, logs, or database copies. See [Privacy and Data Handling](docs/privacypolicy.txt) and [Security Policy](SECURITY.md).
 

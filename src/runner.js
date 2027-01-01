@@ -283,7 +283,11 @@ function runSupervisor(packaged) {
 		updateValidation.onWorkerStarted();
 		currentWorker = packaged
 			? spawn(process.execPath, [], {
-					env: { ...process.env, [WORKER_ENV_FLAG]: "1" },
+					env: {
+						...process.env,
+						[WORKER_ENV_FLAG]: "1",
+						WA2DC_SUPERVISOR_STORAGE: "2",
+					},
 					// biome-ignore format: keep single-quoted tuple for stdin/IPC regression guard
 					stdio: ['inherit', 'pipe', 'pipe', 'ipc'],
 				})
@@ -349,6 +353,12 @@ async function main() {
 	}
 
 	if (process.env[WORKER_ENV_FLAG] === "1") {
+		if (process.env.WA2DC_SUPERVISOR_STORAGE !== "2") {
+			console.error(
+				"Storage upgrade requires a full restart. Stop the old supervisor and start the new WA2DC executable.",
+			);
+			return;
+		}
 		await runWorker();
 		return;
 	}

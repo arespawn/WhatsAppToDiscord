@@ -28,13 +28,11 @@ test("SQLite reuses statement compilation across hot reads and writes", async (t
 		for (let i = 0; i < 100; i += 1) {
 			store.setAppState("key", String(i));
 			assert.equal(store.getAppState("key"), String(i));
-			store.setAuthKeys({ key: String(i) });
-			assert.equal(store.getAuthKeys(["key"]).key, String(i));
 			store.setMessageStore("key", String(i), Date.now() + 60000);
 			assert.equal(store.getMessageStore("key").value, String(i));
 			store.pruneMessageStore(10000);
 		}
-		assert.equal(prepare.mock.callCount(), 8);
+		assert.equal(prepare.mock.callCount(), 6);
 	});
 });
 

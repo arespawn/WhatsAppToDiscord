@@ -72,6 +72,7 @@ const storage = {
 	async close() {
 		await this._saveQueue.catch(() => {});
 		await this.closeAuth();
+		await sqliteStore.flush();
 		sqliteStore.close();
 		this._initialized = false;
 		this._lastMessagesSnapshot = null;
@@ -81,7 +82,7 @@ const storage = {
 	async upsert(name, data) {
 		await this.ensureInitialized();
 		const key = sanitizeStorageKey(name);
-		sqliteStore.setAppState(key, String(data));
+		await sqliteStore.setAppState(key, String(data));
 	},
 
 	async get(name) {
@@ -93,7 +94,10 @@ const storage = {
 
 	async saveSettings() {
 		await this.ensureInitialized();
-		sqliteStore.setAppState(this._settingsName, JSON.stringify(state.settings));
+		await sqliteStore.setAppState(
+			this._settingsName,
+			JSON.stringify(state.settings),
+		);
 	},
 
 	async parseSettings() {
@@ -228,19 +232,24 @@ const storage = {
 			);
 		}
 
-		sqliteStore.transaction(() => {
-			sqliteStore.setAppState(
-				this._settingsName,
-				JSON.stringify(state.settings),
-			);
-			sqliteStore.setAppState(this._chatsName, JSON.stringify(state.chats));
-			sqliteStore.setAppState(
-				this._contactsName,
-				JSON.stringify(state.contacts),
-			);
-			sqliteStore.setAppState(this._lastMessagesName, serializedLastMessages);
-			sqliteStore.setAppState(this._startTimeName, state.startTime.toString());
-		});
+		await sqliteStore.write(() =>
+			sqliteStore.transaction(() => {
+				sqliteStore.setAppState(
+					this._settingsName,
+					JSON.stringify(state.settings),
+				);
+				sqliteStore.setAppState(this._chatsName, JSON.stringify(state.chats));
+				sqliteStore.setAppState(
+					this._contactsName,
+					JSON.stringify(state.contacts),
+				);
+				sqliteStore.setAppState(this._lastMessagesName, serializedLastMessages);
+				sqliteStore.setAppState(
+					this._startTimeName,
+					state.startTime.toString(),
+				);
+			}),
+		);
 
 		this._lastMessagesSnapshot = {
 			entryCount: mappingStats.entryCount,
@@ -286,7 +295,13 @@ const storage = {
 
 	async clearAuthState() {
 		await this.whatsappAuth();
+		await this._saveQueue;
 		await (await this._auth).reset();
+		this._lastMessagesSnapshot = null;
+		state.lastMessages = createRecentMessageMap(
+			state.settings.lastMessageStorage * 2,
+		);
+		state.startTime = 0;
 		await this.closeAuth();
 	},
 };

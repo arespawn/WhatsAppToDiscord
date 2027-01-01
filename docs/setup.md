@@ -208,9 +208,15 @@ Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-
 
 ## Upgrading to the Baileys SQLite store
 
-WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups.
+WA2DC uses one live database, `storage/baileys.sqlite`. **WhatsApp session keys remain unencrypted.** Optional `WA2DC_DB_PASSPHRASE` protection covers application payloads only. Restrict access to the entire directory and use encrypted disks and backups.
 
-1. Before starting beta.5, stop all instances. Back up the entire `storage/` directory and protect the backup like a password. For Docker, mount the whole directory.
-2. Start one instance. The bridge imports the linked device into the [Baileys SQL store](https://baileys.wiki/authentication/sql-auth-store), checks it and switches over before connecting. A valid linked session should reconnect without a QR code. New installs pair normally.
-3. If interrupted, restart the same version with both databases in place. If it reports mismatched files, stop and check the directory, permissions, free space and original passphrase. Never mix snapshots or delete a database to force a retry. Keep copies private.
-4. After the new store has connected, use only compatible builds. Never reconnect a stale backup of a session or run two clients against it. If the current keys are lost, pair again. The bridge still manages one WhatsApp account.
+1. Stop all instances, including the watchdog. Back up the entire stopped `storage/` directory and mount it as a directory in Docker. Allow about four times the current database size in free space plus at least 4 MiB. Start one instance of the new version. Fully restart the executable if the previous watchdog prompts you.
+2. Keep the original passphrase for an encrypted installation. To remove application encryption **during this upgrade only**, also set `WA2DC_REMOVE_DB_PASSPHRASE=1` before first start. This exposes Discord and webhook tokens, contacts, private greetings and messages to anyone who can read the file. Without this explicit choice encryption stays on.
+3. The bridge checks the existing [Baileys account](https://baileys.wiki/authentication/sql-auth-store) or imports an older SQLite login offline. It verifies a private `storage/recovery-…/` snapshot and the staged database before switching. Keep the tiny `wa2dc.sqlite` marker. It prevents older versions from starting with empty settings.
+4. After the upgrade, check the linked account and Discord channels. If you chose removal, stop WA2DC, unset both variables and verify that it starts without the passphrase. Keep the original passphrase separately while any encrypted backups exist. The recovery copy can contain subsequently deleted messages and stays until you remove it.
+
+### Interrupted upgrades and recovery
+
+Restart the same version with the same options and all files in place. If verification fails, stop and check permissions, disk space and the original passphrase. Never mix snapshots, remove markers or delete files to force pairing. Before the new login has ever connected, you can restore a matching complete stopped backup into an empty directory with its matching version. Preserve the failed directory separately for diagnosis.
+
+Once connected, keep the current database and use compatible versions only. Never reconnect a stale session. If the current keys are lost, pair again. Recover only missing settings and channel links from an offline copy, checking for newer values first. Never restore old message caches. Protect the backup like a password.

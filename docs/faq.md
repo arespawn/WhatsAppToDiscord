@@ -68,7 +68,7 @@ WA2DC accepts forum threads and regular text/news channels. Threads created unde
 
 ### Startup cannot find existing state
 
-Confirm that the complete stopped `storage/` directory, including `wa2dc.sqlite` and (after migration) `baileys.sqlite`, was copied together and is writable by the runtime account. If the files are missing or mismatched, stop the bridge and [check the migration instructions](setup.md#upgrading-to-the-baileys-sqlite-store). Legacy flat files are not migrated or loaded.
+Confirm that the complete stopped `storage/` directory, including the downgrade marker `wa2dc.sqlite` and the live database `baileys.sqlite` after migration, was copied together and is writable by the runtime account. If the files are missing or mismatched, stop the bridge and [check the migration instructions](setup.md#upgrading-to-the-baileys-sqlite-store). Legacy flat files are not migrated or loaded.
 
 ### Startup fails with a passphrase error
 

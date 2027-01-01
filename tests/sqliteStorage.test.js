@@ -38,7 +38,7 @@ test("SQLite storage initializes with expected file and restrictive permissions"
 	await withTempStorage(async ({ sandboxDir }) => {
 		await storage.ensureInitialized();
 
-		const dbPath = path.join(sandboxDir, "wa2dc.sqlite");
+		const dbPath = path.join(sandboxDir, "baileys.sqlite");
 		await fs.stat(dbPath);
 
 		if (process.platform !== "win32") {
@@ -115,11 +115,11 @@ test("SQLite storage stays closed after a missing passphrase and never writes pl
 			);
 			await storage.close();
 
-			const db = new DatabaseSync(path.join(sandboxDir, "wa2dc.sqlite"), {
+			const db = new DatabaseSync(path.join(sandboxDir, "baileys.sqlite"), {
 				readOnly: true,
 			});
 			try {
-				const rows = db.prepare("SELECT key, value FROM app_state").all();
+				const rows = db.prepare("SELECT key, value FROM wa2dc_app_state").all();
 				assert.deepEqual(
 					rows.map((row) => row.key),
 					["probe"],

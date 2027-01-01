@@ -160,8 +160,10 @@ test("Status and disappearing content expire early, and logout clears account hi
 	);
 	messages.set(record);
 	await storage.upsert("custom", "persist");
+	const previous = JSON.parse(db.getMeta("baileys-store-v1")).id;
 	await storage.clearAuthState();
 	await restart();
 	assert.equal(messages.get(key), null);
 	assert.equal(db.getAppState("custom"), "persist");
+	assert.notEqual(JSON.parse(db.getMeta("baileys-store-v1")).id, previous);
 });

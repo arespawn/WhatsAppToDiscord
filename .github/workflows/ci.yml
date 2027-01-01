@@ -87,6 +87,17 @@ jobs:
         run: |
           docker build --tag wa2dc-test .
           docker run --rm --network none -v "$PWD/tests:/usr/local/WA2DC/tests:ro" wa2dc-test node --test tests/sqliteAuthState.test.js
+          volume=$(docker volume create)
+          trap 'docker volume rm "$volume"' EXIT
+          run_phase() {
+            local phase=$1
+            shift
+            docker run --rm --network none -v "$volume:/usr/local/WA2DC/storage" \
+              -v "$PWD/tests:/usr/local/WA2DC/tests:ro" "$@" wa2dc-test node tests/dockerStorageUpgrade.js "$phase"
+          }
+          run_phase seed -e WA2DC_DB_PASSPHRASE=synthetic
+          run_phase upgrade -e WA2DC_DB_PASSPHRASE=synthetic -e WA2DC_REMOVE_DB_PASSPHRASE=1
+          run_phase reopen
 
   promotion:
     if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'next'

@@ -69,3 +69,18 @@ test("watchdog startup loads .env before configuring its loggers", async () => {
 		await fs.rm(tempDir, { recursive: true, force: true });
 	}
 });
+
+test("an older watchdog cannot start a worker or change storage", async (t) => {
+	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "wa2dc-worker-"));
+	t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+	const env = { ...process.env, WA2DC_WORKER: "1", WA2DC_SMOKE_TEST: "1" };
+	delete env.WA2DC_SUPERVISOR_STORAGE;
+	const result = await runCommand(
+		process.execPath,
+		[path.join(ROOT, "src", "runner.js")],
+		{ cwd, env },
+	);
+	assert.equal(result.code, 0);
+	assert.match(result.stderr, /full restart/);
+	await assert.rejects(fs.stat(path.join(cwd, "storage")), { code: "ENOENT" });
+});

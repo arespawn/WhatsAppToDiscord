@@ -291,7 +291,7 @@ function runSupervisor(packaged) {
 					// biome-ignore format: keep single-quoted tuple for stdin/IPC regression guard
 					stdio: ['inherit', 'pipe', 'pipe', 'ipc'],
 				})
-			: cluster.fork();
+			: cluster.fork({ WA2DC_SUPERVISOR_STORAGE: "2" });
 		const child = childProcess(currentWorker);
 		if (child?.stdout) {
 			child.stdout.pipe(process.stdout);
@@ -352,7 +352,7 @@ async function main() {
 		return;
 	}
 
-	if (process.env[WORKER_ENV_FLAG] === "1") {
+	if (process.env[WORKER_ENV_FLAG] === "1" || !cluster.isPrimary) {
 		if (process.env.WA2DC_SUPERVISOR_STORAGE !== "2") {
 			console.error(
 				"Storage upgrade requires a full restart. Stop the old supervisor and start the new WA2DC executable.",
@@ -365,11 +365,6 @@ async function main() {
 
 	if (packaged) {
 		runSupervisor(true);
-		return;
-	}
-
-	if (!cluster.isPrimary) {
-		await runWorker();
 		return;
 	}
 

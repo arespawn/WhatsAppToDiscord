@@ -9,7 +9,7 @@ WA2DC processes Discord tokens, WhatsApp authentication material, contact identi
 ## Secrets and persisted data
 
 - Never log or expose Discord tokens, QR/pairing codes, passphrases, raw credentials, Signal keys, auth blobs, or unredacted pairing nodes.
-- Protect the unencrypted Baileys database, journal files and backups like credentials. The app database passphrase does not cover them.
+- Protect the shared SQLite database, journal files, migration staging files and recovery copies like credentials. Even with application encryption, session keys and lookup metadata remain readable. Passphrase removal requires an explicit migration choice and the original passphrase.
 - Tests and issue reports must use synthetic data and isolated temporary SQLite storage.
 - Preserve `0700` storage/download directory and `0600` database/download file enforcement where implemented.
 - Treat logs, SQLite sidecars, crash reports, restart flags, `.env`, runtime sidecars, backups, and rollback files as sensitive even when code does not enforce their mode.

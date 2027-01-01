@@ -295,8 +295,17 @@ const storage = {
 
 	async clearAuthState() {
 		await this.whatsappAuth();
-		await this._saveQueue;
+		// Serialize reset with autosaves so an old snapshot cannot repopulate the new account.
+		const operation = this._saveQueue.then(() => this._resetAccount());
+		this._saveQueue = operation.catch(() => {});
+		return operation;
+	},
+	async _resetAccount() {
 		await (await this._auth).reset();
+		state.sentMessages.clear();
+		state.sentPins.clear();
+		state.sentReactions.clear();
+		state.reactions = {};
 		this._lastMessagesSnapshot = null;
 		state.lastMessages = createRecentMessageMap(
 			state.settings.lastMessageStorage * 2,

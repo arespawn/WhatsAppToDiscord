@@ -200,7 +200,11 @@ export function supportsAuthRollback(
 	fsModule = fs,
 	pathModule = path,
 ) {
-	if (!fsModule.existsSync(pathModule.join(cwd, "storage", "baileys.sqlite")))
+	if (
+		!["baileys.sqlite", ".wa2dc-upgrade"].some((name) =>
+			fsModule.existsSync(pathModule.join(cwd, "storage", name)),
+		)
+	)
 		return true;
 	try {
 		return (

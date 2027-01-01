@@ -390,3 +390,57 @@ test("low disk space stops before copying or retiring the source", async (t) => 
 		"123:2@s.whatsapp.net",
 	);
 });
+
+for (const phase of ["snapshot", "stage", "guard", "cleanup"])
+	test(`migration resumes after interruption during ${phase}`, async (t) => {
+		const file = await setup(t);
+		const dir = path.dirname(file);
+		const original = seed();
+		db.close();
+		const [method, match] = {
+			snapshot: [
+				"rename",
+				(_, to) => path.basename(to).startsWith("recovery-"),
+			],
+			stage: [
+				"copyFile",
+				(_, to) => path.basename(path.dirname(to)).startsWith(".stage-"),
+			],
+			guard: ["rename", (_, to) => to === path.join(dir, "wa2dc.sqlite")],
+			cleanup: ["unlink", (name) => name === path.join(dir, ".wa2dc-upgrade")],
+		}[phase];
+		const real = fs[method];
+		const mock = t.mock.method(fs, method, async (...args) => {
+			if (match(...args)) throw new Error("simulated interruption");
+			return real(...args);
+		});
+		await assert.rejects(storage.ensureInitialized(), /simulated interruption/);
+		mock.mock.restore();
+		assert.equal(
+			(await storage.whatsappAuth()).state.creds.me.id,
+			original.me.id,
+		);
+		const contents = await fs.readdir(dir);
+		assert.equal(
+			contents.filter((name) => name.startsWith("recovery-")).length,
+			1,
+		);
+		assert.equal(
+			contents.some(
+				(name) => name.startsWith(".stage-") || name === ".wa2dc-upgrade",
+			),
+			false,
+		);
+	});
+
+test("unknown unified schema and orphaned sidecars stop before pairing", async (t) => {
+	const file = await setup(t);
+	db.close();
+	await fs.writeFile(`${file}-wal`, "orphan");
+	await assert.rejects(storage.whatsappAuth(), /incomplete/);
+	await fs.unlink(`${file}-wal`);
+	await storage.ensureInitialized();
+	db._db.exec("CREATE TABLE wa2dc_future(x TEXT)");
+	await storage.close();
+	await assert.rejects(storage.ensureInitialized(), /incomplete/);
+});

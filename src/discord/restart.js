@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { resolveRestartFlagPath } from "../runnerLogic.js";
+import { RUNTIME_CLEANUP_TIMEOUT_MS, settleWithin } from "../shutdown.js";
 import state from "../state.js";
 import storage from "../storage.js";
 import utils from "../utils.js";
@@ -71,9 +72,10 @@ const requestSafeRestart = async (
 		void err;
 	}
 	try {
-		void Promise.resolve(
-			state.waClient?.end?.(new Error("Restart requested")),
-		).catch(() => {});
+		await settleWithin(
+			() => state.waClient?.end?.(new Error("Restart requested")),
+			RUNTIME_CLEANUP_TIMEOUT_MS,
+		);
 	} catch (err) {
 		void err;
 	}
@@ -81,6 +83,13 @@ const requestSafeRestart = async (
 		state.waClient?.ws?.close?.();
 	} catch (err) {
 		void err;
+	}
+	const flush = await settleWithin(
+		() => storage.closeAuth(),
+		RUNTIME_CLEANUP_TIMEOUT_MS,
+	);
+	if (flush.status !== "fulfilled") {
+		state.logger?.error("Could not flush WhatsApp storage before restarting.");
 	}
 	try {
 		state.dcClient?.destroy?.();

@@ -84,7 +84,7 @@ export async function quiesceRuntimeIngress({
 	await Promise.allSettled(pending);
 }
 
-const settleWithin = (
+export const settleWithin = (
 	operation,
 	timeoutMs,
 	{ setTimer = setTimeout, clearTimer = clearTimeout } = {},

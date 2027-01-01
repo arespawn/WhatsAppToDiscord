@@ -5,7 +5,11 @@ import path from "node:path";
 import readline from "node:readline";
 import { requests } from "./internal/http.js";
 import { packaged } from "./packaging.js";
-import { revertPackagedArtifactsToBackupSync } from "./runnerLogic.js";
+import {
+	AUTH_STORE_MARKER,
+	revertPackagedArtifactsToBackupSync,
+	supportsAuthRollback,
+} from "./runnerLogic.js";
 
 import state from "./state.js";
 import {
@@ -497,7 +501,7 @@ const updater = {
 			if (legacy) {
 				restoreRuntime = await this.backupRuntimeSidecar();
 			} else {
-				await fs.promises.writeFile(marker, "embedded\n", {
+				await fs.promises.writeFile(marker, AUTH_STORE_MARKER, {
 					flag: "wx",
 					mode: 0o600,
 				});
@@ -532,7 +536,7 @@ const updater = {
 		for (const backupPath of candidates) {
 			try {
 				await fs.promises.access(backupPath, fs.constants.F_OK);
-				return true;
+				return supportsAuthRollback(backupPath);
 			} catch (err) {
 				void err;
 			}

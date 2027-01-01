@@ -11,7 +11,22 @@ import {
 	shouldResetWhatsAppAuthForBrowserProfile,
 } from "../src/whatsappHandler.js";
 
-test("registered WhatsApp auth without a browser marker is reset", () => {
+test("a missing marker alone cannot erase a migrated linked account", () => {
+	assert.equal(
+		shouldResetWhatsAppAuthForBrowserProfile({
+			creds: {
+				registered: true,
+				me: { id: "123:2@s.whatsapp.net" },
+				account: {},
+			},
+			storedProfile: [],
+			currentProfile: ["13", "Android", ""],
+		}),
+		false,
+	);
+});
+
+test("incomplete registered WhatsApp auth without a browser marker is reset", () => {
 	assert.equal(
 		shouldResetWhatsAppAuthForBrowserProfile({
 			creds: { registered: true },

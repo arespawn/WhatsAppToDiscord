@@ -161,7 +161,12 @@ test("newsletter stanzas preserve retry handles and distinguish URL posts from o
 			getNewsletterMediaPayload: (m) => m.imageMessage,
 			newsletterMutation: undefined,
 			patchMessageBeforeSending: undefined,
-			getMediaType: (m) => (m.imageMessage ? "image" : undefined),
+			getEncMediaType: vm.runInNewContext(
+				`${source.slice(source.indexOf("const getEncMediaType ="), source.indexOf("const getNewsletterMediaPayload ="))} getEncMediaType`,
+				{ proto, MAX_ENC_MEDIA_TYPE_DEPTH: 8 },
+			),
+			toWireContent: (m) => m,
+			sendOverrides: undefined,
 			NEWSLETTER_MEDIA_TYPES: new Set(["image", "url"]),
 			newsletterMediaHandles,
 			isSameNewsletterUpload,

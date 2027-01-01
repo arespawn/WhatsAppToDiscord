@@ -17,7 +17,7 @@ WA2DC does not change `.env` permissions. Restrict it to the runtime account, fo
 | Variable | Purpose | Default / important behavior |
 | --- | --- | --- |
 | `WA2DC_TOKEN` | Supplies the Discord token during first-run setup | Prompted interactively when absent; the resulting token is persisted in SQLite |
-| `WA2DC_DB_PASSPHRASE` | Encrypts SQLite payload columns at rest | Must be set before first database creation; setting it later does not convert an existing unencrypted database |
+| `WA2DC_DB_PASSPHRASE` | Encrypts app data only. WhatsApp credentials in `baileys.sqlite` stay unencrypted | Must be set before first database creation; setting it later does not convert an existing unencrypted database |
 | `WA2DC_UPDATE_CHANNEL` | Chooses release notifications | `stable`; use `unstable` for prereleases |
 | `WA2DC_CACHE_DIR` | Sets the parent directory for the packaged [runtime cache](#media-tooling) | Absolute path, optional |
 | `WA2DC_KEEP_OLD_BINARY` | Forces retention of the previous packaged executable for rollback | Set to `1`; packaged installs normally retain rollback data through the persisted default |
@@ -47,7 +47,7 @@ The [Slash Command Reference](commands.md) documents every persisted setting and
 
 ## Storage and backups
 
-Persistent state lives in `storage/wa2dc.sqlite`, including settings, chat links, contact names, WhatsApp credentials/keys, and TTL message mappings. There are no editable `storage/settings`, `storage/contacts`, or other legacy flat files.
+Settings, chat links, contact names and TTL message mappings live in `storage/wa2dc.sqlite`. WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups. There are no editable `storage/settings`, `storage/contacts`, or other legacy flat files.
 
 For a consistent backup:
 

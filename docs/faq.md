@@ -68,11 +68,11 @@ WA2DC accepts forum threads and regular text/news channels. Threads created unde
 
 ### Startup cannot find existing state
 
-Confirm that `storage/wa2dc.sqlite` was copied with the install and is readable and writable by the runtime account. Legacy flat files are not migrated or loaded.
+Confirm that the complete stopped `storage/` directory, including `wa2dc.sqlite` and (after migration) `baileys.sqlite`, was copied together and is writable by the runtime account. If the files are missing or mismatched, stop the bridge and [check the migration instructions](setup.md#upgrading-to-the-baileys-sqlite-store). Legacy flat files are not migrated or loaded.
 
 ### Startup fails with a passphrase error
 
-Use the exact `WA2DC_DB_PASSPHRASE` present when the encrypted database was created. A missing or wrong passphrase cannot be repaired; restore a matching backup and passphrase. Setting a passphrase after an unencrypted database already exists does not encrypt that database.
+WhatsApp authentication in `baileys.sqlite` uses standard SQLite without a passphrase. For the app database, use the exact `WA2DC_DB_PASSPHRASE` present when the encrypted database was created. A missing or wrong passphrase cannot be repaired; restore a matching backup and passphrase. Setting a passphrase after an unencrypted database already exists does not encrypt that database.
 
 ### Docker reports `unable to open database file`
 
@@ -178,7 +178,7 @@ If you hear dropouts, note which side heard them and when. Check the nearby `aud
 
 ### How are packaged updates rolled back?
 
-`/update apply` verifies the signed manifest, platform, file size, SHA-256 digest and executable signature in a private staging directory before replacing the program. Older releases also require a signed runtime archive. `/update rollback` restores the previous executable and any matching legacy runtime backup. Docker users can pin a previous image tag. Source users can check out an earlier revision and run `npm ci`.
+`/update apply` verifies the signed manifest, platform, file size, SHA-256 digest and executable signature in a private staging directory before replacing the program. Older releases also require a signed runtime archive. `/update rollback` restores the previous executable and any matching legacy runtime backup. After auth migration, packaged rollback requires a backup that supports the new store. Docker users can pin a compatible image tag. Source users can check out an earlier revision and run `npm ci`.
 
 ### Why can I see an update but no Update button?
 

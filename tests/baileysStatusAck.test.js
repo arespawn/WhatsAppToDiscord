@@ -11,7 +11,7 @@ const hook = registerHooks({
 			context.parentURL?.endsWith("/Socket/messages-recv.js")
 		) {
 			return {
-				url: "data:text/javascript,export const messageAckKey = JSON.stringify; export const makeMessagesSocket = config => config.transport",
+				url: "data:text/javascript,export const rememberGroupStatusId = () => {}; export const messageAckKey = JSON.stringify; export const makeMessagesSocket = config => config.transport",
 				shortCircuit: true,
 			};
 		}
@@ -34,9 +34,14 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 		shouldIgnoreJid: (jid) => jid === "ignored@g.us",
 		transport: {
 			scheduledMessageCache: new Map(),
+			messageSecretStore: { finish() {} },
 			learnUsernames() {},
 			ws,
-			ev: Object.assign(new EventEmitter(), { buffer() {}, flush() {} }),
+			ev: Object.assign(new EventEmitter(), {
+				buffer() {},
+				flush() {},
+				createBufferedFunction: (fn) => fn,
+			}),
 			authState: { creds: {}, keys: { get: async () => ({}) } },
 			signalRepository: { lidMapping: { getLIDForPN() {} } },
 			registerConnectionEndHandler: (cleanup) => t.after(cleanup),
@@ -81,7 +86,11 @@ test("Baileys acknowledges live, queued, and ignored top-level statuses", async 
 
 test("unavailable sockets deliver even when a receipt fails and address sender receipts to the originating device", async (t) => {
 	const ws = Object.assign(new EventEmitter(), { isOpen: true });
-	const ev = Object.assign(new EventEmitter(), { buffer() {}, flush() {} });
+	const ev = Object.assign(new EventEmitter(), {
+		buffer() {},
+		flush() {},
+		createBufferedFunction: (fn) => fn,
+	});
 	const me = { id: "100:5@s.whatsapp.net", lid: "200:5@lid" };
 	const receipts = [],
 		acks = [],
@@ -99,6 +108,7 @@ test("unavailable sockets deliver even when a receipt fails and address sender r
 		shouldIgnoreJid: () => false,
 		transport: {
 			scheduledMessageCache: new Map(),
+			messageSecretStore: { finish() {} },
 			learnUsernames() {},
 			ws,
 			ev,
@@ -113,7 +123,7 @@ test("unavailable sockets deliver even when a receipt fails and address sender r
 				receipts.push({ chat, participant, id, type });
 				if (id === "failed") throw new Error("synthetic receipt error");
 			},
-			upsertMessage: async (msg, type) =>
+			upsertInboundMessage: async (msg, type) =>
 				delivered.push([msg.key.id, msg.message.conversation, type]),
 		},
 	});

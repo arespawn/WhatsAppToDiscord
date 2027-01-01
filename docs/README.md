@@ -31,13 +31,13 @@ WA2DC is self-hosted, but messages and media still pass through WhatsApp and Dis
 - Keep `#control-room` and bridged channels private through Discord permissions.
 - Protect `.env`, `storage/`, logs, database backups, and packaged rollback artifacts.
 - Do not share QR codes, pairing codes, Discord tokens, or WhatsApp session data.
-- Set `WA2DC_DB_PASSPHRASE` before first database creation if payload encryption at rest is required.
+- Set `WA2DC_DB_PASSPHRASE` before first database creation for optional app data encryption.
 
 See [Privacy and Data Handling](privacypolicy.txt) and [Troubleshooting & FAQ](faq.md) for operational details.
 
 ## Persistence
 
-All persistent app and WhatsApp authentication state lives in `storage/wa2dc.sqlite`. Legacy flat files are not loaded or migrated. Stop WA2DC before copying the `storage/` directory for backup, and retain the original database passphrase with encrypted backups.
+WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups. Legacy flat files are not loaded or migrated. Stop WA2DC before copying the `storage/` directory for backup, and retain the original database passphrase with encrypted backups.
 
 ## Updates
 

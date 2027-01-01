@@ -118,7 +118,7 @@ After pairing, use `/chat start`, `/chat link`, or `/chat default` to create and
 
 - Stop WA2DC before copying the complete `storage/` directory for backup.
 - If `WA2DC_DB_PASSPHRASE` was set when the database was created, preserve that exact passphrase separately; the encrypted data cannot be recovered without it.
-- Treat `.env`, `storage/wa2dc.sqlite`, `logs.txt`, `terminal.log`, downloads, and packaged `.oldVersion` files as sensitive.
+- Treat `.env`, `storage/wa2dc.sqlite`, `storage/baileys.sqlite`, `logs.txt`, `terminal.log`, downloads, and packaged `.oldVersion` files as sensitive.
 - Keep the host patched and restrict remote access. WA2DC has access to both the configured Discord server and the paired WhatsApp account.
 
 Continue with [Configuration](configuration.md) and the [Slash Command Reference](commands.md).
@@ -205,3 +205,12 @@ Continue with [Configuration](configuration.md) and the [Slash Command Reference
 ## Optional calling beta
 
 Voice calling starts disabled. Follow [voice call setup](configuration.md#voice-calls) to verify bot permissions and set the operator list. For packaged installs, check that `/calls status` shows **Call engine loaded** once WhatsApp connects and calling is enabled.
+
+## Upgrading to the Baileys SQLite store
+
+WhatsApp credentials and session keys move automatically to `storage/baileys.sqlite`. **This file is unencrypted, even when `WA2DC_DB_PASSPHRASE` is set.** Keep the original passphrase for an encrypted `storage/wa2dc.sqlite`. Restrict access to the whole directory and use encrypted disks and backups.
+
+1. Before starting beta.5, stop all instances. Back up the entire `storage/` directory and protect the backup like a password. For Docker, mount the whole directory.
+2. Start one instance. The bridge imports the linked device into the [Baileys SQL store](https://baileys.wiki/authentication/sql-auth-store), checks it and switches over before connecting. A valid linked session should reconnect without a QR code. New installs pair normally.
+3. If interrupted, restart the same version with both databases in place. If it reports mismatched files, stop and check the directory, permissions, free space and original passphrase. Never mix snapshots or delete a database to force a retry. Keep copies private.
+4. After the new store has connected, use only compatible builds. Never reconnect a stale backup of a session or run two clients against it. If the current keys are lost, pair again. The bridge still manages one WhatsApp account.

@@ -311,6 +311,28 @@ const sqliteStore = {
     `).run(key, this._encodeStoredValue(value), now);
 	},
 
+	// Only the cross-database transition needs a durable application marker.
+	authTransition(work) {
+		this._db.exec("PRAGMA synchronous = FULL");
+		try {
+			return this.transaction(work);
+		} finally {
+			this._db.exec("PRAGMA synchronous = NORMAL");
+		}
+	},
+
+	// Detect writes from an older client between an interrupted copy and retry.
+	authFingerprint() {
+		const hash = crypto.createHash("sha256");
+		for (const row of this._prepare("SELECT value FROM auth_creds").iterate())
+			hash.update(JSON.stringify(row));
+		for (const row of this._prepare(
+			"SELECT file_key, value FROM auth_keys ORDER BY file_key",
+		).iterate())
+			hash.update(JSON.stringify(row));
+		return hash.digest("hex");
+	},
+
 	getAuthCreds() {
 		const row = this._prepare(
 			"SELECT value FROM auth_creds WHERE id = 1",

@@ -49,8 +49,8 @@ Runtime and configuration:
 
 Persistence and routing:
 
-- `src/storage.js` and `src/persistence/sqliteStore.js`: app state, auth state, SQLite permissions, encryption, and transactions
-- `src/auth/sqliteAuthState.js`: Baileys auth key/credential adapter
+- `src/storage.js` and `src/persistence/sqliteStore.js`: app data, legacy auth reads, SQLite permissions, app encryption and transactions
+- `src/auth/sqliteAuthState.js`: official Baileys SQLite account, import and lifecycle
 - `src/messageStore.js`: bounded TTL message cache stored in SQLite
 - `src/chatLinks.js`: channel/thread link normalization and host/target resolution
 - `src/newsletterBridge.js`: outbound/server ID correlation, ack tracking, and bounded newsletter diagnostics

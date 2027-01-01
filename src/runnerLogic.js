@@ -192,6 +192,26 @@ export const revertExecutableToBackupSync = ({
 	};
 };
 
+export const AUTH_STORE_MARKER = "embedded-sqlite-auth-v1\n";
+
+export function supportsAuthRollback(
+	backupPath,
+	cwd = process.cwd(),
+	fsModule = fs,
+	pathModule = path,
+) {
+	if (!fsModule.existsSync(pathModule.join(cwd, "storage", "baileys.sqlite")))
+		return true;
+	try {
+		return (
+			fsModule.readFileSync(`${backupPath}.embedded`, "utf8") ===
+			AUTH_STORE_MARKER
+		);
+	} catch {
+		return false;
+	}
+}
+
 export const revertPackagedArtifactsToBackupSync = ({
 	restoreRuntime,
 	currentExeName,
@@ -200,6 +220,19 @@ export const revertPackagedArtifactsToBackupSync = ({
 	fsModule = fs,
 	pathModule = path,
 } = {}) => {
+	// Do this before removing the current executable. A failed install can
+	// always put its own just-created backup back (restoreRuntime supplied).
+	if (restoreRuntime === undefined) {
+		const backup = findRollbackBackupPathSync({
+			currentExeName,
+			execPath,
+			cwd,
+			fsModule,
+			pathModule,
+		});
+		if (backup && !supportsAuthRollback(backup, cwd, fsModule, pathModule))
+			return { success: false, reason: "incompatible-storage" };
+	}
 	const executableResult = revertExecutableToBackupSync({
 		currentExeName,
 		execPath,

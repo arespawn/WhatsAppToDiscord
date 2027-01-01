@@ -10,7 +10,7 @@ WhatsApp can require a socket restart immediately after successful pairing. WA2D
 
 ### Pairing times out with `QR refs attempts ended (408)`
 
-Scan the next fresh QR code or rerun `/bot pair` only after WA2DC posts a new pairing prompt. WA2DC prefers WhatsApp's current Web revision and falls back to Baileys' published revision when the live lookup is unavailable. This works around the upstream [Baileys pairing-version issue](https://github.com/WhiskeySockets/Baileys/issues/2679).
+Scan the next fresh QR code or rerun `/bot pair` only after WA2DC posts a new pairing prompt. A connecting status alone is too early for a pairing code. Linked devices use the bundled version. For fresh pairing, WA2DC prefers WhatsApp's current Web revision and falls back to Baileys' published revision when the live lookup is unavailable. This works around the upstream [Baileys pairing-version issue](https://github.com/WhiskeySockets/Baileys/issues/2679).
 
 When WhatsApp refreshes a pending registration, WA2DC posts a replacement QR with a fresh registration secret. Scan the newest QR in the control channel. Existing linked sessions are unaffected.
 

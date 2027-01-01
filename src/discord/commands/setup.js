@@ -137,25 +137,6 @@ const setupCommands = {
 				return;
 			}
 
-			if (!isWhatsAppAuthRegistered() && !isUsingPairingCodeBrowserProfile()) {
-				if (isWhatsAppBrowserProfileForced()) {
-					await ctx.reply(
-						`WA2DC is currently forced to use \`${process.env[WHATSAPP_BROWSER_PROFILE_ENV]}\` through \`${WHATSAPP_BROWSER_PROFILE_ENV}\`. Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` profile. Remove the override or set \`${WHATSAPP_BROWSER_PROFILE_ENV}=${PAIRING_CODE_BROWSER_PROFILE}\`, restart, then run \`/bot pair\` again.`,
-					);
-					return;
-				}
-
-				await saveWhatsAppPairingCodeBrowserProfile(
-					PAIRING_CODE_BROWSER_PROFILE,
-				);
-				await utils.whatsapp.deleteSession();
-				await requestSafeRestart(ctx, {
-					message: `Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` WhatsApp browser profile, so WA2DC will restart and switch profiles. This profile is not expected to support WhatsApp view-once media as the default Android profile; Android remains the default for QR pairing and view-once support. After the restart, run \`/bot pair phone:${number}\` again to get the code.`,
-					reason: "pairing-code-browser-profile",
-				});
-				return;
-			}
-
 			if (typeof state.waClient?.requestPairingCode !== "function") {
 				await ctx.reply(
 					"WhatsApp is not ready yet. Wait for the QR/pairing prompt, then run `/bot pair` again.",
@@ -175,7 +156,8 @@ const setupCommands = {
 				return;
 			}
 
-			const ready = await waitForWhatsAppPairingReady(state.waClient);
+			const client = state.waClient;
+			const ready = await waitForWhatsAppPairingReady(client);
 			if (!ready.ok) {
 				const message =
 					ready.reason === "connected"
@@ -184,6 +166,29 @@ const setupCommands = {
 				await ctx.reply(message);
 				return;
 			}
+			if (!isUsingPairingCodeBrowserProfile()) {
+				if (isWhatsAppBrowserProfileForced()) {
+					await ctx.reply(
+						`WA2DC is currently forced to use \`${process.env[WHATSAPP_BROWSER_PROFILE_ENV]}\` through \`${WHATSAPP_BROWSER_PROFILE_ENV}\`. Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` profile. Remove the override or set \`${WHATSAPP_BROWSER_PROFILE_ENV}=${PAIRING_CODE_BROWSER_PROFILE}\`, restart, then run \`/bot pair\` again.`,
+					);
+					return;
+				}
+
+				await saveWhatsAppPairingCodeBrowserProfile(
+					PAIRING_CODE_BROWSER_PROFILE,
+				);
+				if (!isWhatsAppPairingReady(client, ready.window))
+					return ctx.reply(
+						"WhatsApp pairing window changed. Wait for a fresh QR prompt.",
+					);
+				await utils.whatsapp.deleteSession();
+				await requestSafeRestart(ctx, {
+					message: `Pairing codes need the \`${PAIRING_CODE_BROWSER_PROFILE}\` WhatsApp browser profile, so WA2DC will restart and switch profiles. This profile is not expected to support WhatsApp view-once media as the default Android profile; Android remains the default for QR pairing and view-once support. After the restart, run \`/bot pair phone:${number}\` again to get the code.`,
+					reason: "pairing-code-browser-profile",
+				});
+				return;
+			}
+
 			await waitBeforePairingCodeRequest();
 			if (
 				state.waConnection?.connection === "open" ||
@@ -194,7 +199,7 @@ const setupCommands = {
 				);
 				return;
 			}
-			if (!isWhatsAppPairingReady()) {
+			if (!isWhatsAppPairingReady(client, ready.window)) {
 				await ctx.reply(
 					"WhatsApp pairing window changed before a code could be requested. Wait for the next QR/pairing prompt, then run `/bot pair` again.",
 				);
@@ -203,7 +208,11 @@ const setupCommands = {
 
 			let code;
 			try {
-				code = await state.waClient.requestPairingCode(number);
+				code = await client.requestPairingCode(number);
+				if (!isWhatsAppPairingReady(client, ready.window))
+					return ctx.reply(
+						"WhatsApp pairing window changed. Wait for a fresh QR prompt.",
+					);
 			} catch (err) {
 				const message = getPairingCodeFailureReply(err);
 				if (!message) {

@@ -1,5 +1,6 @@
 import { DisconnectReason } from "baileys";
 import state from "../state.js";
+import { isLinkedWhatsAppAuth } from "../whatsapp/reconnect.js";
 import {
 	isWhatsAppBrowserProfile,
 	PAIRING_CODE_BROWSER_PROFILE,
@@ -20,22 +21,28 @@ const PAIRING_READY_WAIT_MS = 15_000;
 const PAIRING_READY_FRESH_MS = 45_000;
 const PAIRING_CODE_REQUEST_DELAY_MS = 5_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const getWhatsAppPairingReadyAt = () => {
-	const waConnection = state.waConnection || {};
-	const lastReadyAt =
-		waConnection.hasQr === true
-			? waConnection.qrAt || waConnection.updatedAt
-			: waConnection.connection === "connecting"
-				? waConnection.updatedAt
-				: 0;
-	return lastReadyAt && Date.now() - lastReadyAt <= PAIRING_READY_FRESH_MS
-		? lastReadyAt
-		: 0;
-};
-const isWhatsAppPairingReady = () => Boolean(getWhatsAppPairingReadyAt());
 const isWhatsAppAuthRegistered = () =>
-	state.waClient?.authState?.creds?.registered === true ||
+	isLinkedWhatsAppAuth(state.waClient?.authState?.creds) ||
 	state.waConnection?.registered === true;
+const currentWindow = () =>
+	state.waConnection?.qrWindow ?? state.waConnection?.qrAt;
+const isWhatsAppPairingReady = (client, window) => {
+	const { connection, hasQr, qrAt } = state.waConnection || {};
+	const age = Date.now() - qrAt;
+	return Boolean(
+		client &&
+			client === state.waClient &&
+			!state.shutdownRequested &&
+			!isWhatsAppAuthRegistered() &&
+			connection !== "close" &&
+			connection !== "open" &&
+			hasQr &&
+			qrAt &&
+			age >= 0 &&
+			age <= PAIRING_READY_FRESH_MS &&
+			window === currentWindow(),
+	);
+};
 const isUsingPairingCodeBrowserProfile = () =>
 	isWhatsAppBrowserProfile(
 		state.waConnection?.browserProfile,
@@ -44,7 +51,7 @@ const isUsingPairingCodeBrowserProfile = () =>
 const isWhatsAppBrowserProfileForced = () =>
 	Boolean(String(process.env[WHATSAPP_BROWSER_PROFILE_ENV] || "").trim());
 const waitBeforePairingCodeRequest = async () => {
-	const readyAt = getWhatsAppPairingReadyAt();
+	const readyAt = state.waConnection?.qrAt ?? 0;
 	const waitMs = readyAt + PAIRING_CODE_REQUEST_DELAY_MS - Date.now();
 	if (waitMs > 0) {
 		await sleep(waitMs);
@@ -70,54 +77,30 @@ const getPairingCodeFailureReply = (err) => {
 	return null;
 };
 const waitForWhatsAppPairingReady = async (client) => {
-	if (!client?.ev || typeof client.ev.on !== "function") {
-		return { ok: false, reason: "unavailable" };
-	}
-	if (state.waConnection?.connection === "open") {
+	const unavailable = { ok: false, reason: "unavailable" };
+	if (!client || state.waClient !== client || state.shutdownRequested)
+		return unavailable;
+	if (state.waConnection?.connection === "open" || isWhatsAppAuthRegistered())
 		return { ok: false, reason: "connected" };
+	if (state.waConnection?.connection === "close") return unavailable;
+	// waitForConnectionUpdate observes future events only. The handler records
+	// each QR window before this listener runs, even on a reused socket.
+	if (!isWhatsAppPairingReady(client, currentWindow())) {
+		if (!client.waitForConnectionUpdate) return unavailable;
+		try {
+			await client.waitForConnectionUpdate(
+				({ qr, connection }) =>
+					Boolean(qr || connection === "open" || client !== state.waClient),
+				PAIRING_READY_WAIT_MS,
+			);
+		} catch {
+			return unavailable;
+		}
 	}
-	if (isWhatsAppPairingReady()) {
-		return { ok: true };
-	}
-
-	return new Promise((resolve) => {
-		let settled = false;
-		let timer = null;
-		const cleanup = () => {
-			if (timer) clearTimeout(timer);
-			if (typeof client.ev.off === "function") {
-				client.ev.off("connection.update", onUpdate);
-			} else if (typeof client.ev.removeListener === "function") {
-				client.ev.removeListener("connection.update", onUpdate);
-			}
-		};
-		const finish = (result) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(result);
-		};
-		const onUpdate = (update = {}) => {
-			if (update.connection === "open") {
-				finish({ ok: false, reason: "connected" });
-				return;
-			}
-			if (update.connection === "close") {
-				finish({ ok: false, reason: "closed" });
-				return;
-			}
-			if (update.connection === "connecting" || update.qr) {
-				finish({ ok: true });
-			}
-		};
-
-		client.ev.on("connection.update", onUpdate);
-		timer = setTimeout(
-			() => finish({ ok: false, reason: "timeout" }),
-			PAIRING_READY_WAIT_MS,
-		);
-		timer?.unref?.();
-	});
+	const window = currentWindow();
+	return isWhatsAppPairingReady(client, window)
+		? { ok: true, window }
+		: unavailable;
 };
 
 export {

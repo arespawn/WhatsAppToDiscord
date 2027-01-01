@@ -1228,8 +1228,8 @@ test("/bot pair accepts E.164 input and sends digits to Baileys", async () => {
 		state.waConnection = {
 			browserProfile: ["Mac OS", "Chrome", "14.4.1"],
 			connection: "connecting",
-			hasQr: false,
-			qrAt: 0,
+			hasQr: true,
+			qrAt: Date.now() - 6000,
 			registered: false,
 			updatedAt: Date.now() - 6000,
 		};
@@ -1325,8 +1325,8 @@ test("/bot pair reports closed pairing windows without escaping command handling
 		state.waConnection = {
 			browserProfile: ["Mac OS", "Chrome", "14.4.1"],
 			connection: "connecting",
-			hasQr: false,
-			qrAt: 0,
+			hasQr: true,
+			qrAt: Date.now() - 6000,
 			registered: false,
 			updatedAt: Date.now() - 6000,
 		};
@@ -1608,8 +1608,8 @@ test("/bot pair on Android schedules a pairing-browser restart", async () => {
 		state.waConnection = {
 			browserProfile: ["13", "Android", ""],
 			connection: "connecting",
-			hasQr: false,
-			qrAt: 0,
+			hasQr: true,
+			qrAt: Date.now() - 6000,
 			registered: false,
 			updatedAt: Date.now() - 6000,
 		};

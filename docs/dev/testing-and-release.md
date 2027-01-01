@@ -140,7 +140,7 @@ QR registration refresh follows [upstream PR #2765](https://github.com/WhiskeySo
 
 Baileys 7.2.0 includes Android browser-profile support. Keep the existing browser-profile tests when updating this dependency.
 
-Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatestBaileysVersion()`. Keep the associated pairing regression tests and upstream issue references current when the pinned Baileys version changes.
+Linked sessions (including QR-linked devices with both a device ID and an account) use the bundled version and their saved browser profile. Phone-code requests require a fresh QR on the same socket, including after the request delay. Fresh pairing prefers `fetchLatestWaWebVersion()` and falls back to `fetchLatestBaileysVersion()`. Keep the associated pairing regression tests and upstream issue references current when the pinned Baileys version changes.
 
 ## Dependency and artifact rules
 

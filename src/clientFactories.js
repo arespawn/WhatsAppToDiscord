@@ -6,6 +6,8 @@ import discordJs from "discord.js";
 import { Agent as DiscordRestAgent } from "undici6";
 import { DISCORD_REST_REQUEST_TIMEOUT_MS } from "./contracts.js";
 
+import { isLinkedWhatsAppAuth } from "./whatsapp/reconnect.js";
+
 const overrides = {};
 let discordRestAgent = null;
 
@@ -66,7 +68,10 @@ export const createWhatsAppClient = (config) => {
 	return makeWASocket(config);
 };
 
-export const getBaileysVersion = async () => {
+// Omit the option for linked accounts so Baileys supplies its bundled version.
+// Fresh pairing still needs the live revision workaround for Baileys #2679.
+export const getBaileysVersion = async (creds) => {
+	if (isLinkedWhatsAppAuth(creds)) return {};
 	if (typeof overrides.getBaileysVersion === "function") {
 		return overrides.getBaileysVersion();
 	}

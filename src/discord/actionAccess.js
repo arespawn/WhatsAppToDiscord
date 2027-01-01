@@ -4,6 +4,7 @@ import { directUser, localAlias } from "../internal/directUser.js";
 import messageStore from "../messageStore.js";
 import state from "../state.js";
 import utils from "../utils.js";
+import { saveSentMessage } from "../whatsapp/messageStore.js";
 import { allowsDiscordToWhatsApp } from "../whatsapp/routing.js";
 
 export function administrator(i) {
@@ -111,7 +112,7 @@ export async function sendAction(jid, content, options = {}) {
 		state.sentMessages.delete(messageId);
 		throw error;
 	}
-	if (sent?.key?.id) messageStore.set(sent);
+	if (socket === state.waClient) saveSentMessage(sent);
 	return sent;
 }
 

@@ -3,6 +3,8 @@ import { calls } from "./calls/bridge.js";
 import { createWhatsAppClient, getBaileysVersion } from "./clientFactories.js";
 import groupMetadataCache from "./groupMetadataCache.js";
 import { createGroupRefreshScheduler } from "./groupMetadataRefresh.js";
+import { directUser } from "./internal/directUser.js";
+import { week } from "./persistence/messageCodec.js";
 import { withPollSecret } from "./pollUtils.js";
 import state from "./state.js";
 import storage from "./storage.js";
@@ -20,6 +22,7 @@ import {
 	shouldResetWhatsAppAuthForBrowserProfile,
 } from "./whatsapp/browserProfile.js";
 import { migrateLegacyChats, registerContacts } from "./whatsapp/contacts.js";
+import { createDeliveryWarnings } from "./whatsapp/deliveryWarnings.js";
 import { createGroupRefresh } from "./whatsapp/groups.js";
 import { registerIncomingMessages } from "./whatsapp/inbound.js";
 import { patchSendMessageForLinkPreviews } from "./whatsapp/linkPreviews.js";
@@ -105,6 +108,8 @@ const connectToWhatsApp = async (
 		state.waClient === client;
 	const client = createWhatsAppClient({
 		autoConnect: false,
+		recentMessageCache: { maxMessages: 256, ttlMs: week },
+		detectGroupDistributionMismatch: true,
 		reconnect(context) {
 			if (!current()) return false;
 			const delay = reconnectDelay(context, client.authState?.creds);
@@ -140,7 +145,9 @@ const connectToWhatsApp = async (
 			if (
 				key.remoteJid === "status@broadcast" &&
 				key.fromMe &&
-				!stored?.statusJidList?.includes(key.participant)
+				(!directUser(key.participant) ||
+					!Array.isArray(stored?.statusJidList) ||
+					!stored.statusJidList.includes(key.participant))
 			)
 				return undefined;
 			return stored?.key?.fromMe === key.fromMe
@@ -167,9 +174,11 @@ const connectToWhatsApp = async (
 	const groupRefreshScheduler = createGroupRefreshScheduler({
 		refreshFn: createGroupRefresh(client),
 	});
-	const { onEvent, onSocket } = createSocketListeners(client, () =>
-		groupRefreshScheduler.clearAll(),
-	);
+	const deliveryWarnings = createDeliveryWarnings(client, current);
+	const { onEvent, onSocket } = createSocketListeners(client, () => {
+		groupRefreshScheduler.clearAll();
+		deliveryWarnings.clear();
+	});
 	const pendingSaves = new Set();
 	const storageFailure = () => {
 		if (failed) return;
@@ -386,7 +395,14 @@ const connectToWhatsApp = async (
 			);
 		}
 	});
-	const session = { client, onEvent, onSocket, echoes, groupRefreshScheduler };
+	const session = {
+		client,
+		onEvent,
+		onSocket,
+		echoes,
+		groupRefreshScheduler,
+		deliveryWarnings,
+	};
 	registerContacts(session);
 	registerIncomingMessages(session);
 	registerNotifications(session);

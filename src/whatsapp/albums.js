@@ -7,8 +7,9 @@ import {
 import { generateMessageIDV2 } from "baileys/lib/Utils/generics.js";
 import { normalizeBridgeMessageId } from "../newsletterBridge.js";
 import state from "../state.js";
-import { storeMessage } from "./messageStore.js";
+import { saveSentMessage } from "./messageStore.js";
 import { mapDiscordMessageToWhatsAppMessage } from "./newsletterMapping.js";
+import { canFallbackAfterSend } from "./reconnect.js";
 
 const getAlbumEligibleMediaKind = (content = {}) => {
 	if (content?.image && !content?.document && !content?.audio) {
@@ -109,6 +110,7 @@ const sendMediaAlbumToWhatsApp = async ({
 	client,
 	jid,
 	discordMessageId,
+	reserve,
 	contents,
 	captionText = "",
 	mentionJids = [],
@@ -152,16 +154,25 @@ const sendMediaAlbumToWhatsApp = async ({
 			},
 		);
 
-		await client.relayMessage(jid, parentMessage.message, {
-			messageId: parentMessage.key.id,
-		});
+		reserve?.(parentMessage.key.id);
+		try {
+			await client.relayMessage(jid, parentMessage.message, {
+				messageId: parentMessage.key.id,
+			});
+		} catch (error) {
+			return {
+				error,
+				startedRelay: !canFallbackAfterSend(error),
+				sentChildren,
+			};
+		}
 		startedRelay = true;
 		mapDiscordMessageToWhatsAppMessage({
 			discordMessageId,
 			sentMessage: parentMessage,
 			isNewsletter: false,
 		});
-		storeMessage(parentMessage);
+		saveSentMessage(parentMessage);
 
 		for (const [index, entry] of preparedMedia.entries()) {
 			const payload = {
@@ -198,10 +209,11 @@ const sendMediaAlbumToWhatsApp = async ({
 					quoted: index === 0 ? quoted : undefined,
 				},
 			);
+			reserve?.(childMessage.key.id);
 			await client.relayMessage(jid, childMessage.message, {
 				messageId: childMessage.key.id,
 			});
-			storeMessage(childMessage);
+			saveSentMessage(childMessage);
 			const childId = normalizeBridgeMessageId(childMessage?.key?.id);
 			if (childId) {
 				state.lastMessages[childId] = discordMessageId;

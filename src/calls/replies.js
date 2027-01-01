@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { generateMessageIDV2 } from "baileys";
 import sqliteStore from "../persistence/sqliteStore.js";
 import state from "../state.js";
+import { saveSentMessage } from "../whatsapp/messageStore.js";
 import { greeting } from "./greetings.js";
 
 const voicemailFallback =
@@ -37,7 +38,8 @@ export async function sendMissedReply(socket, s, c) {
 	state.sentMessages.add(messageId);
 	setTimeout(() => state.sentMessages.delete(messageId), 300000).unref();
 	try {
-		await socket.sendMessage(s.jid, payload, { messageId });
+		const sent = await socket.sendMessage(s.jid, payload, { messageId });
+		if (socket === state.waClient) saveSentMessage(sent);
 		return true;
 	} catch (error) {
 		state.sentMessages.delete(messageId);

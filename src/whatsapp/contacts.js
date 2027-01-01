@@ -131,6 +131,17 @@ function registerContacts({ client, onEvent, groupRefreshScheduler }) {
 	onEvent("groups.dirty", (ids) => {
 		for (const id of ids) changed(id);
 	});
+	// Baileys paces the member/device refresh on the next eligible send.
+	onEvent("messages.distribution-mismatch", ({ key } = {}) => {
+		const id = key?.remoteJid;
+		if (
+			state.waClient === client &&
+			key?.fromMe === true &&
+			typeof id === "string" &&
+			id.endsWith("@g.us")
+		)
+			groupMetadataCache.invalidate(id);
+	});
 	onEvent("group-participants.update", (event) => changed(event?.id));
 
 	onEvent("lid-mapping.update", ({ lid, pn }) => {

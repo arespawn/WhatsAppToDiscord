@@ -18,16 +18,31 @@ export function expiration(msg, limit) {
 	const context = Object.values(inner ?? {}).find(
 		(value) => value?.contextInfo,
 	)?.contextInfo;
-	const seconds = Number(context?.expiration ?? msg.ephemeralDuration);
 	const timestamp = Number(msg.messageTimestamp);
-	const start = Number(msg.ephemeralStartTimestamp) || timestamp;
-	if (seconds > 0 && start > 0)
+	const hasTime = Number.isFinite(timestamp) && timestamp > 0;
+	if (hasTime) limit = Math.min(limit, timestamp * 1000 + week);
+	if (
+		msg.key.remoteJid === "status@broadcast" ||
+		msg.message?.groupStatusMessage ||
+		msg.message?.groupStatusMessageV2 ||
+		msg.groupStatus === true
+	) {
+		if (!hasTime) return 0;
+		limit = Math.min(limit, (timestamp + 86400) * 1000);
+	}
+	for (const duration of [context?.expiration, msg.ephemeralDuration]) {
+		if (duration == null || Number(duration) === 0) continue;
+		const seconds = Number(duration);
+		const start = Number(msg.ephemeralStartTimestamp) || timestamp;
+		if (
+			!Number.isSafeInteger(seconds) ||
+			seconds < 0 ||
+			!Number.isFinite(start) ||
+			start <= 0
+		)
+			return 0;
 		limit = Math.min(limit, (start + seconds) * 1000);
-	if (msg.key.remoteJid === "status@broadcast")
-		limit = Math.min(
-			limit,
-			(timestamp > 0 ? timestamp * 1000 : Date.now()) + 86400000,
-		);
+	}
 	return limit;
 }
 

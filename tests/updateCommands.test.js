@@ -10,6 +10,8 @@ import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
 } from "../src/clientFactories.js";
+import { pollsCommands } from "../src/discord/commands/polls.js";
+import messageStore from "../src/messageStore.js";
 import {
 	clearPendingNewsletterSends,
 	noteNewsletterAckError,
@@ -970,7 +972,10 @@ test("/poll create in a newsletter-linked channel falls back to text when intera
 			async sendMessage(jid, content) {
 				sendCalls.push({ jid, content });
 				if (content?.poll) {
-					throw new Error("interactive newsletter poll rejected");
+					throw Object.assign(
+						new Error("interactive newsletter poll rejected"),
+						{ statusCode: 400 },
+					);
 				}
 				return {
 					key: {
@@ -1884,4 +1889,53 @@ test("avatar commands persist changes, reject invalid input, and restore state o
 	failingSave.mock.restore();
 	assert.match(await command("contacts avatar reset", lid), /removed/u);
 	assert.deepEqual((await storage.parseSettings()).CustomContactAvatars, {});
+});
+
+test("newsletter polls never fall back on local save failures, failed Discord confirmation or unknown delivery", async (t) => {
+	const old = state.waClient;
+	t.after(() => {
+		state.waClient = old;
+	});
+	const jid = "10001@newsletter";
+	t.mock.method(utils.discord, "channelIdToJid", () => jid);
+	t.mock.method(utils.whatsapp, "inWhitelist", () => true);
+	t.mock.method(messageStore, "set", () => {
+		throw new Error("storage unavailable");
+	});
+	const sendMessage = t.mock.fn(async () => ({
+		key: { remoteJid: jid, id: "local-only", fromMe: true, server_id: "77" },
+		message: { conversation: "test" },
+	}));
+	state.waClient = { sendMessage };
+	const ctx = {
+		channel: { id: "room" },
+		getStringOption: (key) => (key === "question" ? "Poll?" : "First,Second"),
+		getIntegerOption: () => 1,
+		getBooleanOption: () => false,
+		reply: t.mock.fn(async () => {
+			throw new Error("Discord unavailable");
+		}),
+	};
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const submit = async () => {
+		const pending = pollsCommands.poll.execute(ctx);
+		await Promise.resolve();
+		t.mock.timers.tick(10000);
+		return pending;
+	};
+	await assert.rejects(submit(), /Discord unavailable/);
+	assert.equal(sendMessage.mock.callCount(), 1);
+	assert.equal(ctx.reply.mock.callCount(), 1);
+	assert.match(ctx.reply.mock.calls[0].arguments[0], /sent to WhatsApp/);
+	ctx.reply = async (text) => text;
+	sendMessage.mock.mockImplementationOnce(async () => {
+		throw Object.assign(new Error("lost"), { statusCode: 428 });
+	});
+	assert.match(await submit(), /Could not confirm/);
+	assert.equal(sendMessage.mock.callCount(), 2);
+	sendMessage.mock.mockImplementationOnce(async () => ({
+		key: { remoteJid: jid, id: "unconfirmed", fromMe: true },
+	}));
+	assert.match(await submit(), /Could not confirm/);
+	assert.equal(sendMessage.mock.callCount(), 3);
 });

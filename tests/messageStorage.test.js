@@ -4,9 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { MessageRetryManager } from "baileys";
+import { sendMissedReply } from "../src/calls/replies.js";
 import messages from "../src/messageStore.js";
+import { week } from "../src/persistence/messageCodec.js";
 import db from "../src/persistence/sqliteStore.js";
+import state from "../src/state.js";
 import storage from "../src/storage.js";
+import {
+	saveSentMessage,
+	trackRetryCache,
+} from "../src/whatsapp/messageStore.js";
 import { legacyFixture } from "./legacySqlite.js";
 
 async function setup(t, legacy = false) {
@@ -103,6 +111,7 @@ test("busy deletion evicts queued media, preserves opposite direction and surviv
 });
 
 test("chat ranges respect stars, timestamps, retry-only sends and other chats", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 100000 });
 	await setup(t);
 	const id = "444@g.us";
 	const k = (name, remoteJid = id) => ({ id: name, remoteJid, fromMe: true });
@@ -166,4 +175,139 @@ test("Status and disappearing content expire early, and logout clears account hi
 	assert.equal(messages.get(key), null);
 	assert.equal(db.getAppState("custom"), "persist");
 	assert.notEqual(JSON.parse(db.getMeta("baileys-store-v1")).id, previous);
+});
+
+test("Baileys memory and reopened SQLite honor original send deadlines, including sends without upserts", async (t) => {
+	await setup(t);
+	const now = 1800000000000;
+	t.mock.timers.enable({ apis: ["Date"], now });
+	const manager = new MessageRetryManager({ debug() {}, warn() {} }, 5);
+	t.after(() => manager.clear());
+	const jid = "1001@s.whatsapp.net";
+	const key = (id) => ({ id, remoteJid: jid, fromMe: true });
+	const read = (id) => manager.getRecentMessage(jid, id)?.message;
+	const raw = manager.getRecentMessage.bind(manager);
+	const short = {
+		extendedTextMessage: { text: "temporary", contextInfo: { expiration: 10 } },
+	};
+	const client = {
+		messageRetryManager: manager,
+		async relayMessage() {
+			t.mock.timers.tick(10000);
+			manager.addRecentMessage(jid, "slow", short);
+		},
+	};
+	trackRetryCache(client);
+	manager.addRecentMessage(jid, "secret", original);
+	manager.addRecentMessage("555@g.us", "group-story", original, {
+		groupStatus: true,
+	});
+	saveSentMessage({
+		key: key("secret"),
+		message: original,
+		messageTimestamp: now / 1000,
+	});
+	manager.addRecentMessage(jid, "only", short);
+	manager.addRecentMessage(jid, "both", original);
+	saveSentMessage({
+		key: key("both"),
+		message: original,
+		messageTimestamp: now / 1000,
+		ephemeralDuration: 10,
+	});
+	saveSentMessage({
+		key: key("first"),
+		message: original,
+		messageTimestamp: now / 1000,
+	});
+	manager.addRecentMessage(jid, "first", short);
+	manager.addRecentMessage("status@broadcast", "story", original);
+	assert.equal(
+		manager.getRecentMessage("status@broadcast", "story"),
+		undefined,
+	);
+	t.mock.timers.tick(9000);
+	manager.addRecentMessage(jid, "only", short);
+	saveSentMessage({
+		key: key("both"),
+		message: short,
+		messageTimestamp: now / 1000 + 9,
+	});
+	assert.deepEqual(read("both"), original);
+	assert.deepEqual(read("only"), short);
+	t.mock.timers.tick(1000);
+	for (const id of ["only", "both", "first"]) {
+		assert.equal(read(id), undefined);
+		assert.equal(raw(jid, id), undefined);
+		assert.equal(messages.get(key(id)), null);
+	}
+	messages.prune();
+	manager.addRecentMessage(jid, "only", short);
+	assert.equal(read("only"), undefined);
+	await client.relayMessage();
+	assert.equal(raw(jid, "slow"), undefined);
+	assert.deepEqual(read("secret"), original);
+	manager.deleteRecentMessage(jid, "secret");
+	await restart();
+	assert.equal(messages.get(key("first")), null);
+	assert.equal(messages.get(key("both")), null);
+	assert.deepEqual(messages.get(key("secret")).message, original);
+	t.mock.timers.tick(86400000 - 20000);
+	assert.equal(manager.getRecentMessage("555@g.us", "group-story"), undefined);
+	t.mock.timers.tick(week - 86400000);
+	assert.equal(messages.get(key("secret")), null);
+	assert.equal(messages.set({ key: key("bad"), message: short }), null);
+	assert.equal(
+		messages.set({
+			key: key("old"),
+			message: original,
+			messageTimestamp: now / 1000,
+		}),
+		null,
+	);
+});
+
+test("missed-call text and voice originals survive restart without a self-upsert and keep their cooldown", async (t) => {
+	await setup(t);
+	const old = { waClient: state.waClient, sentMessages: state.sentMessages };
+	t.after(() => Object.assign(state, old));
+	state.sentMessages = new Set();
+	const sent = [];
+	const socket = {
+		user: { id: "111@s.whatsapp.net" },
+		async sendMessage(remoteJid, content, { messageId }) {
+			const message = content.ptt
+				? { audioMessage: { ptt: true, mediaKey: Buffer.alloc(32, 7) } }
+				: { conversation: content.text };
+			const row = {
+				key: { remoteJid, id: messageId, fromMe: true },
+				message,
+				messageTimestamp: Math.floor(Date.now() / 1000),
+			};
+			sent.push(row);
+			return row;
+		},
+	};
+	state.waClient = socket;
+	for (const [jid, reply] of [
+		["222@s.whatsapp.net", "text"],
+		["333@s.whatsapp.net", "voice"],
+	]) {
+		const call = () =>
+			sendMissedReply(
+				socket,
+				{ jid },
+				{ reply, text: "missed", cooldownMinutes: 5 },
+			);
+		assert.equal(await call(), true);
+		await restart();
+		assert.equal(await call(), undefined);
+	}
+	assert.equal(sent.length, 2);
+	for (const row of sent) {
+		assert.deepEqual(messages.get(row.key).message, row.message);
+		const originalDeadline = messages.retryExpiry(row.key);
+		saveSentMessage({ ...row, messageTimestamp: row.messageTimestamp + 60 });
+		assert.equal(messages.retryExpiry(row.key), originalDeadline);
+	}
 });

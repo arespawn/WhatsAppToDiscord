@@ -7,6 +7,7 @@ import messageStore from "../src/messageStore.js";
 import state from "../src/state.js";
 import utils from "../src/utils.js";
 import { migrateLegacyChats } from "../src/whatsapp/contacts.js";
+import { createDeliveryWarnings } from "../src/whatsapp/deliveryWarnings.js";
 import { registerIncomingMessages } from "../src/whatsapp/inbound.js";
 
 const pn = "12345678@s.whatsapp.net";
@@ -281,4 +282,81 @@ test("Baileys direct and protocol edits share the original target and malformed 
 	assert.deepEqual(current.message, original.message);
 	assert.equal(current.wa2dcEdit.conversation, "updated");
 	assert.equal(results.length, 4);
+});
+
+test("bot warnings never echo or report an unmapped post, human warnings still forward", async () => {
+	state.chats[pn] = { channelId: "1" };
+	const bot = state.dcClient;
+	bot.user = { id: "bot" };
+	registerForwarding(bot, createMessageContext());
+	const sent = [];
+	state.waClient.ev.on("discordReaction", (e) => sent.push(e.messageId));
+	const reaction = {
+		emoji: { name: "⚠️" },
+		message: { id: "dc", channel: { id: "1" } },
+	};
+	await bot.listeners("messageReactionAdd")[0](reaction, bot.user);
+	state.lastMessages.dc = "wa";
+	await bot.listeners("messageReactionAdd")[0](reaction, { id: "user" });
+	assert.deepEqual(sent, ["wa"]);
+});
+
+test("warning reservations reject stale or ambiguous routes, deduplicate concurrent parts and expire", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 });
+	const client = state.waClient;
+	state.settings.GuildID = "g";
+	state.settings.oneWay = "bidirectional";
+	const source = { id: "post", guildId: "g", channelId: "c" };
+	const warn = createDeliveryWarnings(client);
+	const reserve = warn.forPost(source, pn);
+	const part = () => ({ remoteJid: pn, id: reserve(), fromMe: true });
+	const key = part();
+	const other = part();
+	const react = t.mock.fn();
+	const fetch = t.mock.fn(async ({ message: id }) => ({
+		...source,
+		id,
+		react,
+	}));
+	t.mock.method(utils.discord, "getChannel", async () => ({
+		id: "c",
+		guildId: "g",
+		messages: { fetch },
+	}));
+	state.chats[lid] = { channelId: "c" };
+	await warn.reject(key);
+	state.chats[pn] = { channelId: "c" };
+	await warn.reject(key);
+	delete state.chats[lid];
+	state.waClient = { ...client };
+	await warn.reject(key);
+	state.waClient = client;
+	state.settings.oneWay = "to-discord";
+	await warn.reject(key);
+	state.settings.oneWay = "bidirectional";
+	state.settings.Whitelist = ["999@lid"];
+	await warn.reject(key);
+	state.settings.Whitelist = [];
+	assert.equal(fetch.mock.callCount(), 0);
+	await Promise.all([warn.reject(key), warn.reject(other), warn.reject(key)]);
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(react.mock.callCount(), 1);
+	const next = (id) => ({ ...key, id: warn.forPost({ ...source, id }, pn)() });
+	const gone = next("gone");
+	fetch.mock.mockImplementationOnce(async () => null);
+	await warn.reject(gone);
+	const denied = next("denied");
+	react.mock.mockImplementationOnce(async () => {
+		throw new Error("Missing Permissions");
+	});
+	await warn.reject(denied);
+	await warn.reject(denied);
+	assert.equal(react.mock.callCount(), 2);
+	const expired = next("old");
+	t.mock.timers.tick(3600000);
+	await warn.reject(expired);
+	const closed = next("new");
+	warn.clear();
+	await warn.reject(closed);
+	assert.equal(fetch.mock.callCount(), 3);
 });

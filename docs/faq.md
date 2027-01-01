@@ -212,6 +212,16 @@ Read the reason after the alert. For example, a relay timeout means WhatsApp aud
 
 The bridge forwards it when WhatsApp releases the content and the chat allows forwarding. Keep the bridge connected. A disconnect before the scheduled time can discard the pending message or key. History sync does not recover pending scheduled messages.
 
+### Why did the bot react with ⚠️ on Discord?
+
+WhatsApp explicitly rejected the message or at least one part of an album in a direct chat or group. Check WhatsApp before resending. Other parts may already have arrived. WA2DC won’t repost the album automatically.
+
+The warning works with read receipts turned off. It needs access to the original Discord post and permission to add reactions. A timeout, a group membership change or a local save error won’t trigger it. A missing warning doesn’t guarantee delivery. WA2DC can lose the match after a restart or after an hour.
+
+### How long can WhatsApp request a resend?
+
+WA2DC keeps eligible originals for up to seven days. Disappearing messages expire sooner if their timer runs out. Status updates expire within 24 hours and require a verified audience for a resend. A retry never resets these timers.
+
 ### What happens to deleted WhatsApp messages?
 
 The bridge drops deleted originals and edits from its active cache and evicts recent send retries. Chat clears honor the selected range and retained stars. A local chat clear does not bulk-delete Discord history. Deletion markers prevent late updates from restoring content during the seven-day cache window. Old backups may still contain messages. This is not forensic disk erasure.

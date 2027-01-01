@@ -36,9 +36,10 @@ export function createGroupRefresh(client) {
 		const read = groupMetadataCache.beginRead(id);
 		try {
 			const metadata = await fetchOne(id, ...args);
-			const complete =
-				current() && read.current() && cacheGroupMetadata(id, metadata, client);
-			return { metadata, complete };
+			// A superseded response is not an incomplete roster. The event that
+			// invalidated it owns any follow-up, including Baileys' send-time refresh.
+			if (!current() || !read.current()) return { metadata, retry: false };
+			return { metadata, retry: !cacheGroupMetadata(id, metadata, client) };
 		} finally {
 			read.finish();
 		}
@@ -51,8 +52,8 @@ export function createGroupRefresh(client) {
 		if (!active(client)) return;
 		try {
 			if (ids.length > 1) return await queryBatch(client, ids, current);
-			const { complete } = await queryOne(ids[0], current);
-			if (!complete && current() && active(client)) return { retry: ids };
+			const { retry } = await queryOne(ids[0], current);
+			if (retry && current() && active(client)) return { retry: ids };
 		} catch (error) {
 			if (!current() || !active(client)) return;
 			const limited =

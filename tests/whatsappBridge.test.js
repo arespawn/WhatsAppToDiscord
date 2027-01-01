@@ -229,6 +229,9 @@ const setupWhatsAppHarness = async ({
 		setClientFactoryOverrides({
 			createWhatsAppClient: (config) => {
 				fakeClient.getStoredMessage = config.getMessage;
+				fakeClient.recentMessageCache = config.recentMessageCache;
+				fakeClient.detectGroupDistributionMismatch =
+					config.detectGroupDistributionMismatch;
 				return fakeClient;
 			},
 			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
@@ -334,7 +337,7 @@ const react = (harness, jid, id, emoji = "🔥", removed = false, notices = []) 
 		},
 	});
 
-const post = (harness, jid, id, content, reference) =>
+const post = (harness, jid, id, content, reference, extra = {}) =>
 	harness.fakeClient.ev.listeners("discordMessage")[0]({
 		jid,
 		message: {
@@ -349,6 +352,7 @@ const post = (harness, jid, id, content, reference) =>
 			stickers: new Map(),
 			embeds: [],
 			mentions: { users: new Map(), members: new Map(), roles: new Map() },
+			...extra,
 		},
 	});
 
@@ -3420,7 +3424,7 @@ test("Newsletter failed media uploads fall back to attachment links", async () =
 				: { video: { url: file.url }, mimetype: file.contentType };
 		const sendMessage = harness.fakeClient.sendMessage.bind(harness.fakeClient);
 		harness.fakeClient.sendMessage = async (jid, content, options) => {
-			if (content.image) throw new Error("synthetic upload failure");
+			if (content.image) throw new Error("Media upload failed on all hosts");
 			return sendMessage(jid, content, options);
 		};
 		const pngBase64 =
@@ -3847,6 +3851,7 @@ test("mirrored Status reactions use the stored sender or our own key for add and
 			messages: [
 				{
 					key: { remoteJid: jid, id, participant, fromMe },
+					messageTimestamp: Math.floor(Date.now() / 1000),
 					message: { conversation: "story" },
 				},
 			],
@@ -3894,6 +3899,7 @@ test("status reactions never guess a poster from Discord or bypass routing setti
 			messages: [
 				{
 					key: { remoteJid: jid, id, participant, fromMe: false },
+					messageTimestamp: Math.floor(Date.now() / 1000),
 					message: { conversation: "story" },
 				},
 			],
@@ -4153,4 +4159,150 @@ test("scheduled messages only cross the bridge after Baileys reveals the content
 		harness.forwarded.messages.map((message) => message.id),
 		["scheduled", "key-first"],
 	);
+});
+
+test("retry settings enable paced refreshes and require an explicit Status audience", async (t) => {
+	const { fakeClient: client, cleanup } = await setupWhatsAppHarness();
+	t.after(cleanup);
+	t.after(() => messageStore.clear());
+	assert.deepEqual(client.recentMessageCache, {
+		maxMessages: 256,
+		ttlMs: 604800000,
+	});
+	assert.equal(client.detectGroupDistributionMismatch, true);
+	const key = {
+		remoteJid: "status@broadcast",
+		fromMe: true,
+		id: "status-audience",
+	};
+	const message = { conversation: "restricted" };
+	const row = { key, message, messageTimestamp: Math.floor(Date.now() / 1000) };
+	const participant = "111@s.whatsapp.net";
+	messageStore.set({ ...row, statusJidList: participant });
+	assert.equal(
+		await client.getStoredMessage({ ...key, participant }),
+		undefined,
+	);
+	messageStore.set({ ...row, statusJidList: [participant] });
+	assert.equal(await client.getStoredMessage(key), undefined);
+	assert.equal(
+		await client.getStoredMessage({
+			...key,
+			participant: "222@s.whatsapp.net",
+		}),
+		undefined,
+	);
+	assert.deepEqual(
+		await client.getStoredMessage({ ...key, participant }),
+		message,
+	);
+});
+
+test("only explicit, matched WhatsApp errors warn on the source thread, even before send returns or after reconnect", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	t.after(() => messageStore.clear());
+	const client = harness.fakeClient;
+	const settings = {
+		GuildID: state.settings.GuildID,
+		ReadReceipts: state.settings.ReadReceipts,
+	};
+	t.after(() => Object.assign(state.settings, settings));
+	state.settings.GuildID = "guild";
+	state.settings.ReadReceipts = false;
+	const jid = "123@s.whatsapp.net";
+	const group = "456@g.us";
+	const source = { channelId: "thread", guildId: "guild" };
+	state.chats[jid] = { channelId: "parent", threadId: "thread" };
+	const warnings = [];
+	t.mock.method(utils.discord, "getChannel", async (id) => ({
+		id,
+		guildId: "guild",
+		messages: {
+			fetch: async ({ message, force }) =>
+				force && {
+					id: message,
+					channelId: id,
+					react: async (emoji) => warnings.push([message, emoji]),
+				},
+		},
+	}));
+	const update = client.ev.listeners("messages.update")[0];
+	const reject = (key, status = WAMessageStatus.ERROR) =>
+		update([{ key, update: { status } }]);
+	const keys = [];
+	client.sendMessage = async (remoteJid, content, { messageId }) => {
+		const key = { remoteJid, id: messageId, fromMe: true };
+		keys.push(key);
+		if (keys.length === 1) {
+			await reject({ ...key, remoteJid: group });
+			await reject({ ...key, fromMe: false });
+			await reject({ ...key, id: "unknown" });
+			await reject(key, WAMessageStatus.SERVER_ACK);
+			await delay(0);
+			assert.deepEqual(warnings, []);
+			await reject(key);
+			assert.ok(await waitFor(() => warnings.length === 1));
+		}
+		return { key, message: { conversation: content.text } };
+	};
+	await post(harness, jid, "early", "hello", null, source);
+	await reject(keys[0]);
+	await post(harness, jid, "late", "hello", null, source);
+	await client.endConnection({ output: { statusCode: 500 } });
+	client.ev.emit("connection.update", { connection: "open" });
+	client.signalRepository.lidMapping = {
+		getLIDForPN: async (id) => (id === jid ? "888@lid" : null),
+	};
+	await reject({ ...keys[1], remoteJid: "888@lid" });
+	assert.ok(await waitFor(() => warnings.length === 2));
+	delete state.chats[jid];
+	state.chats[group] = { channelId: "parent", threadId: "thread" };
+	await post(harness, group, "group", "hello", null, source);
+	client.ev.emit("messages.distribution-mismatch", { key: keys[2] });
+	await delay(0);
+	assert.equal(warnings.length, 2);
+	await reject(keys[2]);
+	assert.ok(await waitFor(() => warnings.length === 3));
+	assert.deepEqual(warnings, [
+		["early", "⚠️"],
+		["late", "⚠️"],
+		["group", "⚠️"],
+	]);
+	assert.equal(keys.length, 3);
+});
+
+test("attachment storage failures and uncertain submissions never trigger a second send", async (t) => {
+	const harness = await setupWhatsAppHarness();
+	t.after(harness.cleanup);
+	const client = harness.fakeClient;
+	const jid = "123@s.whatsapp.net";
+	utils.whatsapp.createDocumentContent = () => ({
+		document: Buffer.from("sample"),
+		mimetype: "application/pdf",
+	});
+	const extra = {
+		attachments: new Map([
+			[
+				"file",
+				{
+					url: "https://example.test/a.pdf",
+					name: "a.pdf",
+					contentType: "application/pdf",
+				},
+			],
+		]),
+	};
+	const save = t.mock.method(messageStore, "set", () => {
+		throw new Error("local failure");
+	});
+	await post(harness, jid, "file", "file", null, extra);
+	assert.equal(save.mock.callCount(), 1);
+	assert.equal(client.sendCalls.length, 1);
+	assert.ok(client.sendCalls[0].content.document);
+	const timeout = t.mock.method(client, "sendMessage", async () => {
+		throw Object.assign(new Error("timeout"), { statusCode: 408 });
+	});
+	await post(harness, jid, "timeout", "file", null, extra);
+	assert.equal(timeout.mock.callCount(), 1);
 });

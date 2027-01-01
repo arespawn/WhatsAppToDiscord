@@ -155,3 +155,34 @@ test("disconnected or replaced sockets cannot refresh or cache a late permission
 	await request;
 	assert.equal(cache.get(a), undefined);
 });
+
+test("a distribution mismatch invalidates only this group and supersedes an in-flight read without scheduling a fetch", async (t) => {
+	const pending = Promise.withResolvers();
+	let reads = 0;
+	const { client, events, advance, batches } = fixture(t, {
+		groupMetadata: async () => (++reads === 1 ? pending.promise : roster(a)),
+	});
+	const mismatch = (id) =>
+		events["messages.distribution-mismatch"]({
+			key: { id: "sent", remoteJid: id, fromMe: true },
+		});
+	cache.set(a, roster(a));
+	cache.set(b, roster(b));
+	events["groups.dirty"]([a]);
+	await advance(750);
+	cache.set(a, roster(a));
+	mismatch(a);
+	mismatch(a);
+	pending.resolve(roster(a));
+	await advance(0);
+	await advance(61000);
+	assert.equal(cache.get(a), undefined);
+	assert.ok(cache.get(b));
+	assert.equal(reads, 1);
+	assert.deepEqual(batches, []);
+	await client.groupMetadata(a);
+	assert.ok(cache.get(a));
+	state.waClient = {};
+	mismatch(a);
+	assert.ok(cache.get(a));
+});

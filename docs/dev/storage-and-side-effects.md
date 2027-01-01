@@ -23,6 +23,10 @@ Table responsibilities:
 - `wa2dc_message_aliases` maps chat, ID and direction to one original and optional current edit. Bodies are protobuf bytes in a base64 envelope with binary-aware metadata. Encryption covers the envelope. Addresses, timestamps and star flags are readable.
 - `wa2dc_deletions` retains only deletion keys and range cutoffs for seven days to reject late replays. A logout clears the account cache, deletion markers and recent mappings. The protected pre-upgrade backup remains unchanged.
 
+The 256-entry Baileys retry cache and SQLite use the earliest applicable deadline. Cap ordinary messages at seven days from the original timestamp, Status at 24 hours and disappearing messages at their configured expiration. Remember shorter deadlines across duplicate inserts and evict expired entries on lookup. The memory API has no requester argument, so route outgoing Status lookups through the audience check in `getMessage`.
+
+Delivery warnings use memory only. Keep at most 10,000 outgoing IDs and 10,000 Discord sources for one hour per managed socket. Reconnects retain the index. Logout, replacement and process restart discard it. It holds identifiers and warning state without message bodies.
+
 `CustomContactAvatars` is a settings map from normalized individual-contact PN/LID JIDs to HTTPS image URLs. It is saved immediately by `/contacts avatar set` and `/contacts avatar reset`, follows identity migrations, and is included in SQLite backups/encryption. Images are not downloaded or persisted locally.
 
 `src/contracts.js` owns settings defaults and normalization. `src/chatLinks.js` accepts object records with webhook `channelId` and optional `threadId`; unsupported legacy channel-string records are ignored. `src/messageStore.js` bounds cached entries and prunes expired/old records.

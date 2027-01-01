@@ -18,6 +18,7 @@ test("ordinary WhatsApp media is represented by a lazy Discord attachment descri
 			message: {
 				imageMessage: {
 					mimetype: "image/jpeg",
+					mediaKey: Buffer.alloc(32, 1),
 					fileLength: 2048,
 				},
 			},

@@ -5,10 +5,10 @@ import https from "node:https";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
-import { downloadContentFromMessage } from "baileys";
 import { extensionToMime } from "../discord/media.js";
 import state from "../state.js";
 import storage from "../storage.js";
+import { downloadWhatsAppMedia } from "../whatsapp/attachments.js";
 import { sanitizePathSegment } from "./filenames.js";
 
 const DOWNLOAD_TOKEN_VERSION = 1;
@@ -282,6 +282,21 @@ function stopDownloadServer() {
 	}
 }
 
+async function publishDownload(pending, destination) {
+	try {
+		await fs.promises.link(pending, destination);
+	} catch (error) {
+		// Some removable drives and network shares cannot create hard links.
+		if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes(error.code))
+			throw error;
+		await fs.promises.copyFile(
+			pending,
+			destination,
+			fs.constants.COPYFILE_EXCL,
+		);
+	}
+}
+
 const downloads = {
 	async findAvailableName(dir, fileName) {
 		const safeName = sanitizePathSegment(fileName, "file");
@@ -295,7 +310,7 @@ const downloads = {
 			const candidate = `${baseName}${suffix}${ext}`;
 			const absPath = path.resolve(dir, candidate);
 			try {
-				await fs.promises.stat(absPath);
+				await fs.promises.lstat(absPath);
 				counter += 1;
 			} catch (err) {
 				if (err?.code === "ENOENT") {
@@ -427,58 +442,61 @@ const downloads = {
 			recursive: true,
 			mode: 0o700,
 		});
-		const [absPath, fileName] = await this.findAvailableName(
-			state.settings.DownloadDir,
-			file.name,
-		);
-		const writeFromDownloadCtx = async () => {
-			const stream = await downloadContentFromMessage(
-				file.downloadCtx.message[file.msgType],
-				file.msgType.replace("Message", ""),
-				{
-					logger: state.logger,
-					reuploadRequest: state.waClient.updateMediaMessage,
-				},
-			);
-			await pipeline(stream, fs.createWriteStream(absPath, { mode: 0o600 }));
-		};
-
+		// Publish only after the stream has flushed (including the newsletter
+		// digest check). A private subdirectory also keeps pruning away.
+		const dir = state.settings.DownloadDir;
+		const staging = await fs.promises.mkdtemp(path.join(dir, ".wa2dc-"));
+		const pending = path.join(staging, "pending");
+		let absPath, fileName;
 		try {
-			if (typeof file.attachment?.pipe === "function") {
+			const output = () =>
+				fs.createWriteStream(pending, { flags: "wx", mode: 0o600 });
+			if (file.downloadCtx) {
+				const limit = file.declaredSize;
+				if (!Number.isSafeInteger(limit) || limit <= 0)
+					throw new Error("Invalid WhatsApp media length");
+				const signal = AbortSignal.timeout(60_000);
+				const source = await downloadWhatsAppMedia(file, { signal });
 				await pipeline(
-					file.attachment,
-					fs.createWriteStream(absPath, { mode: 0o600 }),
+					source,
+					async function* checkSize(chunks) {
+						let bytes = 0;
+						for await (const chunk of chunks) {
+							bytes += chunk.byteLength;
+							if (bytes > limit)
+								throw new Error("WhatsApp media exceeds declared size");
+							yield chunk;
+						}
+						if (bytes !== limit) throw new Error("Incomplete WhatsApp media");
+					},
+					output(),
+					{ signal },
 				);
-			} else if (file.downloadCtx) {
-				await writeFromDownloadCtx();
+			} else if (typeof file.attachment?.pipe === "function") {
+				await pipeline(file.attachment, output());
 			} else {
-				await fs.promises.writeFile(absPath, file.attachment, { mode: 0o600 });
+				await fs.promises.writeFile(pending, file.attachment, {
+					flag: "wx",
+					mode: 0o600,
+				});
 			}
-		} catch (err) {
-			const canRetry = !!file.downloadCtx;
-			if (canRetry) {
-				state.logger?.warn(
-					{ err, file: file.name },
-					"Retrying WhatsApp media download after failure",
-				);
+			for (;;) {
+				[absPath, fileName] = await this.findAvailableName(dir, file.name);
 				try {
-					await writeFromDownloadCtx();
-				} catch (retryErr) {
-					state.logger?.error(
-						{ err: retryErr, file: file.name },
-						"Failed to download WhatsApp media after retry",
-					);
-					await fs.promises.rm(absPath, { force: true }).catch(() => {});
-					return "\nWA2DC Attention: Failed to download attachment from WhatsApp. Please check WhatsApp or try again.";
+					await publishDownload(pending, absPath);
+					break;
+				} catch (error) {
+					if (error.code !== "EEXIST") throw error;
 				}
-			} else {
-				state.logger?.error(
-					{ err, file: file.name },
-					"Failed to download WhatsApp media",
-				);
-				await fs.promises.rm(absPath, { force: true }).catch(() => {});
-				return "\nWA2DC Attention: Failed to download attachment from WhatsApp. Please check WhatsApp or try again.";
 			}
+		} catch (error) {
+			state.logger?.error?.(
+				{ code: error?.code },
+				"Failed to download WhatsApp media",
+			);
+			return "\nWA2DC Attention: Failed to download attachment from WhatsApp. Please check WhatsApp or try again.";
+		} finally {
+			await fs.promises.rm(staging, { recursive: true, force: true });
 		}
 		await this.pruneDownloadsDir(absPath);
 		let url;

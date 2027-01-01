@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { discardWebhook } from "../discord/webhookClients.js";
+import { directUser } from "../internal/directUser.js";
 import state from "../state.js";
 import storage from "../storage.js";
 
@@ -211,13 +212,18 @@ const identity = {
 		const [candidatePrimary] = this.getChatJidCandidates(rawMsg);
 		return candidatePrimary === "status@broadcast";
 	},
-	isMe(myJID, jid) {
-		return jid.startsWith(this.jidToPhone(myJID)) && !jid.endsWith("@g.us");
+	isMe(myJID, jid, myLid) {
+		const sender = directUser(jid);
+		return Boolean(
+			sender &&
+				(sender === directUser(myJID) ||
+					(sender.endsWith("@lid") && sender === directUser(myLid))),
+		);
 	},
 	jidToName(jid, pushName) {
 		const formatted = this.formatJid(jid) || String(jid || "");
-		const myJid = state.waClient?.user?.id;
-		if (myJid && formatted && this.isMe(myJid, formatted)) {
+		const me = state.waClient?.user;
+		if (this.isMe(me?.id, jid, me?.lid)) {
 			return "You";
 		}
 		const contactName =

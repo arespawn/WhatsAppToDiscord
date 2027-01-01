@@ -20,11 +20,7 @@ import {
 	shouldResetWhatsAppAuthForBrowserProfile,
 } from "./whatsapp/browserProfile.js";
 import { migrateLegacyChats, registerContacts } from "./whatsapp/contacts.js";
-import {
-	groupRefreshLastRun,
-	patchGroupMetadataForCache,
-	refreshGroupMetadata,
-} from "./whatsapp/groups.js";
+import { createGroupRefresh } from "./whatsapp/groups.js";
 import { registerIncomingMessages } from "./whatsapp/inbound.js";
 import { patchSendMessageForLinkPreviews } from "./whatsapp/linkPreviews.js";
 import {
@@ -79,13 +75,7 @@ const connectToWhatsApp = async (retry = 1) => {
 
 	if (!groupCachePruneInterval) {
 		groupCachePruneInterval = setInterval(
-			() => {
-				groupMetadataCache.prune();
-				const cutoff = Date.now() - 30 * 1000;
-				for (const [jid, lastRun] of groupRefreshLastRun) {
-					if (lastRun <= cutoff) groupRefreshLastRun.delete(jid);
-				}
-			},
+			() => groupMetadataCache.prune(),
 			60 * 60 * 1000,
 		);
 		if (typeof groupCachePruneInterval?.unref === "function") {
@@ -137,9 +127,8 @@ const connectToWhatsApp = async (retry = 1) => {
 	};
 	client.contacts = state.contacts;
 	patchSendMessageForLinkPreviews(client);
-	patchGroupMetadataForCache(client);
 	const groupRefreshScheduler = createGroupRefreshScheduler({
-		refreshFn: (jid) => refreshGroupMetadata(client, jid),
+		refreshFn: createGroupRefresh(client),
 	});
 	const credsListener = async () => {
 		state.waConnection = {

@@ -143,3 +143,25 @@ test("updateContacts ignores blank/whitespace name candidates", () => {
 		restoreObject(state.contacts, originalContacts);
 	}
 });
+
+test("You requires an exact account phone or LID including its server", (t) => {
+	const original = state.waClient;
+	t.after(() => {
+		state.waClient = original;
+	});
+	state.waClient = { user: { id: "123:9@s.whatsapp.net", lid: "987:9@lid" } };
+	const name = (jid) => utils.whatsapp.jidToName(jid, "Other");
+	assert.equal(name("123:2@s.whatsapp.net"), "You");
+	assert.equal(name("987@lid"), "You");
+	for (const jid of [
+		"1234@s.whatsapp.net",
+		"987@s.whatsapp.net",
+		"123@lid",
+		"123@g.us",
+		"123@newsletter",
+		"123:bad@s.whatsapp.net",
+		"123@s.whatsapp.net@lid",
+	]) {
+		assert.equal(name(jid), "Other", jid);
+	}
+});

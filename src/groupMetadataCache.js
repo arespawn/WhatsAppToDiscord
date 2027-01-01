@@ -6,6 +6,7 @@ class GroupMetadataCache {
 	constructor({ ttlMs = GROUP_METADATA_TTL_MS } = {}) {
 		this.ttlMs = ttlMs;
 		this.cache = new Map();
+		this.reads = new Map();
 	}
 
 	get(jid) {
@@ -26,8 +27,22 @@ class GroupMetadataCache {
 		return metadata;
 	}
 
+	// Track only outstanding requests. A newer read or group change supersedes
+	// an older response even if the cache was already empty.
+	beginRead(jid) {
+		const current = () => this.reads.get(jid) === current;
+		this.reads.set(jid, current);
+		return {
+			current,
+			finish: () => {
+				if (current()) this.reads.delete(jid);
+			},
+		};
+	}
+
 	invalidate(jid) {
 		if (!jid) return;
+		this.reads.delete(jid);
 		this.cache.delete(jid);
 	}
 
@@ -42,6 +57,7 @@ class GroupMetadataCache {
 
 	clear() {
 		this.cache.clear();
+		this.reads.clear();
 	}
 
 	prime(entries = {}) {

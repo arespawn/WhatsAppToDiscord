@@ -3,8 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { setTimeout as delay } from "node:timers/promises";
+import { acquireLock, recovery } from "../auth/sqliteAuthState.js";
+import { prepareDatabase } from "./unified.js";
+
 const STORAGE_DIR_MODE = 0o700;
-const STORAGE_FILE_MODE = 0o600;
+
 const ENCRYPTION_CHECK_VALUE = "WA2DC-ENCRYPTION-CHECK-v1";
 
 const deriveKey = (passphrase, saltBase64url) => {
@@ -52,7 +56,7 @@ const decryptPayload = (encoded, key) => {
 
 const sqliteStore = {
 	_storageDir: "./storage",
-	_dbFileName: "wa2dc.sqlite",
+	_dbFileName: "baileys.sqlite",
 	_db: null,
 	_statements: new Map(),
 	_encryption: { enabled: false, key: null },
@@ -92,6 +96,11 @@ const sqliteStore = {
 
 	_prepare(sql) {
 		this._ensureDbReady();
+		if (this._legacy)
+			sql = sql
+				.replaceAll("wa2dc_meta", "meta")
+				.replaceAll("wa2dc_app_state", "app_state")
+				.replaceAll("wa2dc_messages", "message_store");
 		let statement = this._statements.get(sql);
 		if (!statement) {
 			statement = this._db.prepare(sql);
@@ -115,13 +124,15 @@ const sqliteStore = {
 	},
 
 	_getMetaValue(key) {
-		const row = this._prepare("SELECT value FROM meta WHERE key = ?").get(key);
+		const row = this._prepare("SELECT value FROM wa2dc_meta WHERE key = ?").get(
+			key,
+		);
 		return row?.value ?? null;
 	},
 
 	_setMetaValue(key, value) {
 		this._prepare(`
-      INSERT INTO meta (key, value)
+      INSERT INTO wa2dc_meta (key, value)
       VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(key, value);
@@ -166,7 +177,13 @@ const sqliteStore = {
 			throw new Error("Invalid SQLite encryption metadata");
 		}
 
-		if (!encryptionMeta?.enabled) {
+		if (
+			encryptionMeta?.v !== 1 ||
+			typeof encryptionMeta.enabled !== "boolean" ||
+			(encryptionMeta.enabled && encryptionMeta.kdf !== "scrypt")
+		)
+			throw recovery();
+		if (!encryptionMeta.enabled) {
 			this._encryption = { enabled: false, key: null };
 			if (passphrase) {
 				this._logger?.warn?.(
@@ -202,73 +219,135 @@ const sqliteStore = {
 	},
 
 	async init({ logger } = {}) {
-		if (this._db) {
-			if (logger) {
-				this._logger = logger;
-			}
-			return;
-		}
+		if (this._db && !this._opening) return;
+		this._opening ??= this._start(logger).finally(() => {
+			this._opening = null;
+		});
+		return this._opening;
+	},
 
-		this._logger = logger || this._logger;
+	async _start(logger) {
+		this._logger = logger;
 		await this.ensureStorageDir();
-
-		const dbPath = this.getDbPath();
-		this._db = new DatabaseSync(dbPath);
-
-		if (process.platform !== "win32") {
-			await fs.chmod(dbPath, STORAGE_FILE_MODE).catch(() => {});
-		}
-
-		// If setup or the passphrase check fails, close the handle so a later
-		// init() cannot treat the DB as ready with encryption disabled.
+		this._lock = await acquireLock(this._storageDir);
 		try {
-			this._db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS meta (
+			await prepareDatabase(this, logger);
+		} catch (error) {
+			this.close();
+			throw error;
+		}
+	},
+
+	openFile(
+		file,
+		{
+			legacy = false,
+			create = false,
+			passphrase = process.env.WA2DC_DB_PASSPHRASE,
+		} = {},
+	) {
+		this._legacy = legacy;
+		this._db = new DatabaseSync(file);
+		try {
+			this._db.exec(
+				"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=0; PRAGMA foreign_keys=ON;",
+			);
+			if (create && !legacy)
+				this._db.exec(`
+      CREATE TABLE wa2dc_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS app_state (
+      CREATE TABLE wa2dc_app_state (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS auth_creds (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        value TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS auth_keys (
-        file_key TEXT PRIMARY KEY,
-        value TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS message_store (
+      CREATE TABLE wa2dc_messages (
         cache_key TEXT PRIMARY KEY,
         value TEXT NOT NULL,
         expires_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_message_store_expires_at ON message_store(expires_at);
-      CREATE INDEX IF NOT EXISTS idx_message_store_updated_at ON message_store(updated_at);
-    `);
-
-			this._configureEncryption(process.env.WA2DC_DB_PASSPHRASE || "");
-		} catch (err) {
-			this.close();
-			throw err;
+      CREATE INDEX idx_wa2dc_messages_expires_at ON wa2dc_messages(expires_at);
+      CREATE INDEX idx_wa2dc_messages_updated_at ON wa2dc_messages(updated_at);
+`);
+			if (!create && !this.getMeta("encryption")) throw recovery();
+			this._configureEncryption(passphrase);
+		} catch (error) {
+			this.closeFile();
+			throw error;
 		}
 	},
 
-	close() {
-		if (this._db) {
-			this._db.close();
-			this._db = null;
-		}
+	closeFile() {
+		this._db?.close();
+		this._db = null;
 		this._statements.clear();
 		this._encryption = { enabled: false, key: null };
+	},
+
+	close() {
+		if (this._pending || this._claimed)
+			throw new Error("Flush WhatsApp storage before closing");
+		this.closeFile();
+		this._lock?.close();
+		this._lock = null;
+		this._failure = null;
+	},
+
+	// Baileys may yield with a write transaction open on this same JS thread.
+	// Never sleep inside SQLite. Retry the entire synchronous unit in FIFO order.
+	write(work) {
+		if (this._failure) throw this._failure;
+		const deadline = performance.now() + 5000;
+		const busy = (error) => (error.errcode & 255) === 5;
+		if (!this._pending) {
+			try {
+				return work();
+			} catch (error) {
+				if (!busy(error)) throw error;
+			}
+		}
+		if (this._queued >= 10000) throw new Error("SQLite write backlog full");
+		this._queued = (this._queued ?? 0) + 1;
+		const task = Promise.resolve(this._pending).then(async () => {
+			for (let ms = 2; ; ms = Math.min(50, ms * 2)) {
+				if (this._failure) throw this._failure;
+				try {
+					return work();
+				} catch (error) {
+					if (!busy(error) || performance.now() >= deadline) throw error;
+					await delay(ms);
+				}
+			}
+		});
+		const tail = task
+			.catch((error) => {
+				if (!this._failure)
+					this._logger?.error?.(
+						"SQLite write failed. Stop WA2DC and check storage.",
+					);
+				this._failure = error;
+			})
+			.finally(() => {
+				this._queued--;
+				if (this._pending === tail) this._pending = null;
+			});
+		this._pending = tail;
+		return task;
+	},
+
+	async flush() {
+		while (this._pending) await this._pending;
+		if (this._failure) throw this._failure;
+	},
+
+	resetAccountCache() {
+		this.clearMessageStore();
+		this._db.exec(
+			"DELETE FROM wa2dc_app_state WHERE key IN ('lastMessages','lastTimestamp','callReplies')",
+		);
 	},
 
 	transaction(work) {
@@ -292,10 +371,12 @@ const sqliteStore = {
 		this._setMetaValue(key, value);
 	},
 
+	_updates: new Map(),
 	getAppState(key) {
-		const row = this._prepare("SELECT value FROM app_state WHERE key = ?").get(
-			key,
-		);
+		if (this._updates.has(key)) return this._updates.get(key).value;
+		const row = this._prepare(
+			"SELECT value FROM wa2dc_app_state WHERE key = ?",
+		).get(key);
 		if (!row) {
 			return null;
 		}
@@ -303,22 +384,28 @@ const sqliteStore = {
 	},
 
 	setAppState(key, value) {
+		if (this._db?.isTransaction) return this._put(key, value);
+		const update = { value };
+		const task = this.write(() => this._put(key, value));
+		if (!task) return;
+		this._updates.set(key, update);
+		const done = () => {
+			if (this._updates.get(key) === update) this._updates.delete(key);
+		};
+		task.then(done, done);
+		return task;
+	},
+	_put(key, value) {
 		const now = Date.now();
 		this._prepare(`
-      INSERT INTO app_state (key, value, updated_at)
+      INSERT INTO wa2dc_app_state (key, value, updated_at)
       VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
     `).run(key, this._encodeStoredValue(value), now);
 	},
 
-	// Only the cross-database transition needs a durable application marker.
 	authTransition(work) {
-		this._db.exec("PRAGMA synchronous = FULL");
-		try {
-			return this.transaction(work);
-		} finally {
-			this._db.exec("PRAGMA synchronous = NORMAL");
-		}
+		return this.transaction(work);
 	},
 
 	// Detect writes from an older client between an interrupted copy and retry.
@@ -334,6 +421,7 @@ const sqliteStore = {
 	},
 
 	getAuthCreds() {
+		if (!this._legacy) return null;
 		const row = this._prepare(
 			"SELECT value FROM auth_creds WHERE id = 1",
 		).get();
@@ -353,6 +441,7 @@ const sqliteStore = {
 	},
 
 	listAuthFileKeys(prefix) {
+		if (!this._legacy) return [];
 		return this._prepare(
 			"SELECT file_key FROM auth_keys WHERE substr(file_key,1,length(?))=?",
 		)
@@ -401,13 +490,13 @@ const sqliteStore = {
 
 	getMessageStore(cacheKey) {
 		const row = this._prepare(
-			"SELECT value, expires_at AS expiresAt FROM message_store WHERE cache_key = ?",
+			"SELECT value, expires_at AS expiresAt FROM wa2dc_messages WHERE cache_key = ?",
 		).get(cacheKey);
 		if (!row) {
 			return null;
 		}
 		if (row.expiresAt <= Date.now()) {
-			this._prepare("DELETE FROM message_store WHERE cache_key = ?").run(
+			this._prepare("DELETE FROM wa2dc_messages WHERE cache_key = ?").run(
 				cacheKey,
 			);
 			return null;
@@ -421,7 +510,7 @@ const sqliteStore = {
 	setMessageStore(cacheKey, value, expiresAt) {
 		const now = Date.now();
 		this._prepare(`
-      INSERT INTO message_store (cache_key, value, expires_at, updated_at)
+      INSERT INTO wa2dc_messages (cache_key, value, expires_at, updated_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(cache_key)
       DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, updated_at = excluded.updated_at
@@ -437,22 +526,22 @@ const sqliteStore = {
 
 	pruneMessageStore(maxEntries) {
 		const now = Date.now();
-		this._prepare("DELETE FROM message_store WHERE expires_at <= ?").run(now);
+		this._prepare("DELETE FROM wa2dc_messages WHERE expires_at <= ?").run(now);
 		if (!Number.isFinite(maxEntries) || maxEntries <= 0) {
 			return;
 		}
 		this._prepare(`
-      DELETE FROM message_store
+      DELETE FROM wa2dc_messages
       WHERE cache_key IN (
-        SELECT cache_key FROM message_store
+        SELECT cache_key FROM wa2dc_messages
         ORDER BY updated_at ASC
-        LIMIT MAX(0, (SELECT COUNT(*) FROM message_store) - ?)
+        LIMIT MAX(0, (SELECT COUNT(*) FROM wa2dc_messages) - ?)
       )
     `).run(maxEntries);
 	},
 
 	clearMessageStore() {
-		this._prepare("DELETE FROM message_store").run();
+		this._prepare("DELETE FROM wa2dc_messages").run();
 	},
 };
 

@@ -70,7 +70,7 @@ export async function changeGreeting(kind, attachment, reset) {
 		return "Choose one file or reset the greeting.";
 	const key = `callGreeting.${kind}`;
 	if (reset) {
-		sqliteStore.setAppState(key, "");
+		await sqliteStore.setAppState(key, "");
 		return "Restored the bilingual greeting.";
 	}
 	try {
@@ -87,7 +87,10 @@ export async function changeGreeting(kind, attachment, reset) {
 		const pcm = kind === "live" && readWave(data);
 		if (kind === "live" ? !pcm : !isVoiceNote(data))
 			return "Use a mono 16 kHz 16-bit PCM WAV for calls or a mono Ogg Opus voice note for replies, up to 90 seconds.";
-		sqliteStore.setAppState(key, (pcm ? wave(pcm) : data).toString("base64"));
+		await sqliteStore.setAppState(
+			key,
+			(pcm ? wave(pcm) : data).toString("base64"),
+		);
 		return "Greeting saved. Check /voicemail preview before enabling it.";
 	} catch {
 		return "Couldn’t save this greeting. Check the format and 3 MiB file limit.";

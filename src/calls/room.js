@@ -24,7 +24,7 @@ function remember(id, owner) {
 	const rooms = ownedRooms();
 	if (owner) rooms[id] = owner;
 	else delete rooms[id];
-	sqliteStore.setAppState(roomKey, JSON.stringify(rooms));
+	return sqliteStore.setAppState(roomKey, JSON.stringify(rooms));
 }
 export async function recoverRooms(guild, activeId) {
 	for (const [id, owner] of Object.entries(ownedRooms())) {
@@ -37,9 +37,9 @@ export async function recoverRooms(guild, activeId) {
 			)
 				await room.delete("Clean up interrupted WhatsApp call");
 			else if (room) continue;
-			remember(id, null);
+			await remember(id, null);
 		} catch (err) {
-			if (err.code === 10003) remember(id, null);
+			if (err.code === 10003) await remember(id, null);
 		}
 	}
 }
@@ -48,7 +48,7 @@ export async function deleteRoom(room) {
 	await room.delete("WhatsApp call ended").catch((err) => {
 		if (err.code !== 10003) throw err;
 	});
-	remember(room.id, null);
+	await remember(room.id, null);
 }
 
 export async function createRoom(target, member, name) {
@@ -64,7 +64,7 @@ export async function createRoom(target, member, name) {
 		reason: "Private WhatsApp call",
 	});
 	try {
-		remember(room.id, guild.client.user.id);
+		await remember(room.id, guild.client.user.id);
 	} catch (err) {
 		await room.delete().catch(() => {});
 		throw err;

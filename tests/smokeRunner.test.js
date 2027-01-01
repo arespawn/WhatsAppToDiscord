@@ -34,7 +34,7 @@ test("Smoke boots successfully via watchdog runner (WA2DC_SMOKE_TEST)", async ()
 			combined.includes("Smoke test completed successfully."),
 			combined,
 		);
-		await fs.stat(path.join(tempDir, "storage", "wa2dc.sqlite"));
+		await fs.stat(path.join(tempDir, "storage", "baileys.sqlite"));
 	} finally {
 		await fs.rm(tempDir, { recursive: true, force: true });
 	}
@@ -64,7 +64,7 @@ test("watchdog startup loads .env before configuring its loggers", async () => {
 			!combined.includes("Smoke test completed successfully."),
 			combined,
 		);
-		await fs.stat(path.join(tempDir, "storage", "wa2dc.sqlite"));
+		await fs.stat(path.join(tempDir, "storage", "baileys.sqlite"));
 	} finally {
 		await fs.rm(tempDir, { recursive: true, force: true });
 	}

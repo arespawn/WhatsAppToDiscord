@@ -192,7 +192,7 @@ export const revertExecutableToBackupSync = ({
 	};
 };
 
-export const AUTH_STORE_MARKER = "embedded-sqlite-auth-v1\n";
+export const AUTH_STORE_MARKER = "embedded-sqlite-auth-v2\n";
 
 export function supportsAuthRollback(
 	backupPath,

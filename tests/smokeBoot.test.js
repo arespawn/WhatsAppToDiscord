@@ -32,7 +32,7 @@ test("Smoke boots successfully (WA2DC_SMOKE_TEST)", async () => {
 			combined.includes("Smoke test completed successfully."),
 			combined,
 		);
-		await fs.stat(path.join(tempDir, "storage", "wa2dc.sqlite"));
+		await fs.stat(path.join(tempDir, "storage", "baileys.sqlite"));
 	} finally {
 		await fs.rm(tempDir, { recursive: true, force: true });
 	}
@@ -62,7 +62,7 @@ test("direct startup loads .env before configuring the worker logger", async () 
 			!combined.includes("Smoke test completed successfully."),
 			combined,
 		);
-		await fs.stat(path.join(tempDir, "storage", "wa2dc.sqlite"));
+		await fs.stat(path.join(tempDir, "storage", "baileys.sqlite"));
 	} finally {
 		await fs.rm(tempDir, { recursive: true, force: true });
 	}

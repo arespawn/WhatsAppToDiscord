@@ -6,6 +6,8 @@ import { toIntegerOrNull } from "./values.js";
 const NEWSLETTER_SUBSCRIPTION_DEFAULT_TTL_MS = 15 * 60 * 1000;
 const NEWSLETTER_SUBSCRIPTION_RETRY_TTL_MS = 2 * 60 * 1000;
 const subscriptions = new WeakMap();
+export const clearNewsletterSubscriptions = (client) =>
+	subscriptions.delete(client);
 const ensureNewsletterLiveUpdatesSubscription = async (client, jid) => {
 	if (typeof client?.subscribeNewsletterUpdates !== "function") {
 		return;

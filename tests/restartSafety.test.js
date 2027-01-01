@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import {
+import makeWASocket, {
 	Curve,
 	DEFAULT_CONNECTION_CONFIG,
+	initAuthCreds,
 	makeNoiseHandler,
 	NOISE_WA_HEADER,
 	proto,
@@ -14,8 +15,12 @@ import {
 	resetClientFactoryOverrides,
 	setClientFactoryOverrides,
 } from "../src/clientFactories.js";
+import { getNewsletterAckError } from "../src/newsletterBridge.js";
 import state from "../src/state.js";
+import storage from "../src/storage.js";
 import utils from "../src/utils.js";
+import { ensureNewsletterLiveUpdatesSubscription } from "../src/whatsapp/subscriptions.js";
+import { connectToWhatsApp, destroyWhatsApp } from "../src/whatsappHandler.js";
 import initIsolatedStorage from "./helpers/initIsolatedStorage.js";
 
 await initIsolatedStorage(import.meta.url);
@@ -44,10 +49,48 @@ class FakeWhatsAppClient {
 		this.ev = new EventEmitter();
 		this.contacts = {};
 		this.signalRepository = {};
-		this.ws = { on() {} };
+		this.ws = new EventEmitter();
 		this.groupFetchCalls = 0;
 	}
 
+	registerConnectionEndHandler(fn) {
+		this.endConnection = fn;
+	}
+	registerSocketEndHandler(fn) {
+		this.endSocket = fn;
+	}
+	async connect() {
+		assert.equal(state.waClient, this);
+		assert.equal(this.ev.listenerCount("connection.update"), 1);
+		assert.equal(this.ev.listenerCount("creds.update"), 1);
+		assert.equal(this.ws.listenerCount("CB:ack,class:message"), 1);
+	}
+	async drop(
+		statusCode,
+		{
+			error = new Error("transport closed"),
+			initiatedBy = "server",
+			attempt = 1,
+		} = {},
+	) {
+		error.output = { ...error.output, statusCode };
+		await this.endConnection(error);
+		this.ev.emit("connection.update", {
+			connection: "close",
+			lastDisconnect: { error, initiatedBy },
+		});
+		return this.config.reconnect({
+			error,
+			statusCode,
+			attempt,
+			initiatedBy,
+			isLoggedIn: true,
+		});
+	}
+	async destroy() {
+		this.destroyed = true;
+		await this.endSocket();
+	}
 	async sendMessage() {
 		return { key: { id: "sent-1", remoteJid: "jid@s.whatsapp.net" } };
 	}
@@ -61,89 +104,6 @@ class FakeWhatsAppClient {
 		return {};
 	}
 }
-
-const waitFor = async (predicate, { timeoutMs = 750, intervalMs = 5 } = {}) => {
-	const deadline = Date.now() + timeoutMs;
-
-	while (true) {
-		if (predicate()) {
-			return true;
-		}
-		if (Date.now() >= deadline) {
-			return false;
-		}
-
-		await delay(intervalMs);
-	}
-};
-
-test("connection.update ignores Discord send failures and still reconnects", async () => {
-	const originalLogger = state.logger;
-	const originalShutdownRequested = state.shutdownRequested;
-	const originalContacts = snapshotObject(state.contacts);
-	const originalGetControlChannel = utils.discord.getControlChannel;
-	const originalWhatsappUtils = utils.whatsapp;
-
-	try {
-		state.logger = { info() {}, error() {}, warn() {}, debug() {} };
-		state.shutdownRequested = false;
-		restoreObject(state.contacts, {});
-
-		let sendCalls = 0;
-		const controlChannel = {
-			send: async () => {
-				sendCalls += 1;
-				throw new Error("token unavailable");
-			},
-		};
-		utils.discord.getControlChannel = async () => controlChannel;
-		utils.whatsapp = stubWhatsappUtils();
-
-		const createdClients = [];
-		setClientFactoryOverrides({
-			createWhatsAppClient: () => {
-				const client = new FakeWhatsAppClient();
-				createdClients.push(client);
-				return client;
-			},
-			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
-		});
-
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		const client = await connectToWhatsApp(1);
-		assert.equal(createdClients.length, 1);
-
-		let unhandled;
-		const onUnhandled = (reason) => {
-			unhandled = reason;
-		};
-		process.once("unhandledRejection", onUnhandled);
-
-		client.ev.emit("connection.update", {
-			connection: "close",
-			lastDisconnect: { error: { output: { statusCode: 500 } } },
-		});
-
-		const reconnected = await waitFor(() => createdClients.length >= 2, {
-			timeoutMs: 1500,
-		});
-		process.removeListener("unhandledRejection", onUnhandled);
-
-		assert.equal(unhandled, undefined);
-		assert.ok(
-			reconnected,
-			`Expected reconnect attempt, but only saw ${createdClients.length} client(s).`,
-		);
-		assert.ok(sendCalls >= 1);
-	} finally {
-		state.logger = originalLogger;
-		state.shutdownRequested = originalShutdownRequested;
-		restoreObject(state.contacts, originalContacts);
-		utils.discord.getControlChannel = originalGetControlChannel;
-		utils.whatsapp = originalWhatsappUtils;
-		resetClientFactoryOverrides();
-	}
-});
 
 test("WhatsApp client config avoids full/recent history sync buffering", async () => {
 	const originalLogger = state.logger;
@@ -168,8 +128,7 @@ test("WhatsApp client config avoids full/recent history sync buffering", async (
 			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
 		});
 
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		await connectToWhatsApp(1);
+		await connectToWhatsApp();
 
 		assert.equal(createdConfig.syncFullHistory, false);
 		assert.equal(
@@ -247,8 +206,7 @@ test("Baileys logger supports Noise and bounds log payloads", async (t) => {
 			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
 		});
 
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		await connectToWhatsApp(1);
+		await connectToWhatsApp();
 
 		// Baileys registers the logger with WASM when it creates the Signal repository.
 		const { logger } = createdConfig;
@@ -327,8 +285,7 @@ test("connection open does not eagerly fetch all participating groups", async ()
 			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
 		});
 
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		await connectToWhatsApp(1);
+		await connectToWhatsApp();
 
 		client.ev.emit("connection.update", { connection: "open" });
 		await delay(20);
@@ -344,376 +301,278 @@ test("connection open does not eagerly fetch all participating groups", async ()
 	}
 });
 
-test("restartRequired reconnects without logging raw Baileys payloads", async () => {
-	const originalLogger = state.logger;
-	const originalShutdownRequested = state.shutdownRequested;
-	const originalContacts = snapshotObject(state.contacts);
-	const originalGetControlChannel = utils.discord.getControlChannel;
-	const originalWhatsappUtils = utils.whatsapp;
-
-	try {
-		const warnings = [];
-		state.logger = {
-			info() {},
-			error() {
-				throw new Error("raw disconnect should not be logged as error");
-			},
-			warn(payload, message) {
-				warnings.push({ payload, message });
-			},
-			debug() {},
-		};
-		state.shutdownRequested = false;
-		restoreObject(state.contacts, {});
-
-		const controlMessages = [];
-		const controlChannel = {
-			send: async (message) => {
-				controlMessages.push(message);
-			},
-		};
-		utils.discord.getControlChannel = async () => controlChannel;
-		utils.whatsapp = stubWhatsappUtils();
-
-		const createdClients = [];
-		setClientFactoryOverrides({
-			createWhatsAppClient: () => {
-				const client = new FakeWhatsAppClient();
-				createdClients.push(client);
-				return client;
-			},
-			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
-		});
-
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		const client = await connectToWhatsApp(1);
-		const hugeError = new Error("restart required");
-		hugeError.output = {
-			statusCode: 515,
-			payload: "x".repeat(2_000_000),
-		};
-
-		client.ev.emit("connection.update", {
-			connection: "close",
-			lastDisconnect: { error: hugeError },
-		});
-
-		const reconnected = await waitFor(() => createdClients.length >= 2, {
-			timeoutMs: 1500,
-		});
-
-		assert.equal(reconnected, true);
-		assert.deepEqual(controlMessages, [
-			"WhatsApp pairing restart requested. Reconnecting with the saved session...",
-		]);
-		assert.ok(warnings.length >= 1);
-		assert.ok(
-			JSON.stringify(warnings[0]).length < 2000,
-			"disconnect warning should be bounded",
-		);
-	} finally {
-		state.logger = originalLogger;
-		state.shutdownRequested = originalShutdownRequested;
-		restoreObject(state.contacts, originalContacts);
-		utils.discord.getControlChannel = originalGetControlChannel;
-		utils.whatsapp = originalWhatsappUtils;
-		resetClientFactoryOverrides();
-	}
+const linkedCreds = () => ({
+	registered: false,
+	me: { id: "123:2@s.whatsapp.net" },
+	account: {},
 });
 
-test("QR ref timeout clears stale partial WhatsApp auth before reconnecting", async () => {
-	const originalLogger = state.logger;
-	const originalShutdownRequested = state.shutdownRequested;
-	const originalContacts = snapshotObject(state.contacts);
-	const originalGetControlChannel = utils.discord.getControlChannel;
-	const originalWhatsappUtils = utils.whatsapp;
-
-	try {
-		state.logger = { info() {}, error() {}, warn() {}, debug() {} };
-		state.shutdownRequested = false;
-		restoreObject(state.contacts, {});
-
-		const controlMessages = [];
-		const controlChannel = {
-			send: async (message) => {
-				controlMessages.push(message);
-			},
-		};
-		utils.discord.getControlChannel = async () => controlChannel;
-		let deleteSessionCalls = 0;
-		utils.whatsapp = {
-			...stubWhatsappUtils(),
-			deleteSession: async () => {
-				deleteSessionCalls += 1;
-			},
-		};
-
-		const createdClients = [];
-		setClientFactoryOverrides({
-			createWhatsAppClient: () => {
-				const client = new FakeWhatsAppClient();
-				createdClients.push(client);
-				return client;
-			},
-			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
-		});
-
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		const client = await connectToWhatsApp(1);
-		client.authState = {
-			creds: {
-				registered: false,
-				me: { id: "123@s.whatsapp.net" },
-			},
-		};
-		const error = new Error("QR refs attempts ended");
-		error.output = { statusCode: 408 };
-
-		client.ev.emit("connection.update", {
-			connection: "close",
-			lastDisconnect: { error },
-		});
-
-		const reconnected = await waitFor(() => createdClients.length >= 2, {
-			timeoutMs: 1500,
-		});
-
-		assert.equal(reconnected, true);
-		assert.equal(deleteSessionCalls, 1);
-		assert.deepEqual(controlMessages, [
-			"WhatsApp pairing ended with a stale partial session. WA2DC cleared the WhatsApp auth state; scan the next fresh QR code or request a fresh pairing code.",
-		]);
-	} finally {
-		state.logger = originalLogger;
-		state.shutdownRequested = originalShutdownRequested;
-		restoreObject(state.contacts, originalContacts);
-		utils.discord.getControlChannel = originalGetControlChannel;
-		utils.whatsapp = originalWhatsappUtils;
-		resetClientFactoryOverrides();
-	}
-});
-
-test("transient timeout keeps registered WhatsApp auth", async () => {
-	const originalLogger = state.logger;
-	const originalShutdownRequested = state.shutdownRequested;
-	const originalContacts = snapshotObject(state.contacts);
-	const originalGetControlChannel = utils.discord.getControlChannel;
-	const originalWhatsappUtils = utils.whatsapp;
-
-	try {
-		state.logger = { info() {}, error() {}, warn() {}, debug() {} };
-		state.shutdownRequested = false;
-		restoreObject(state.contacts, {});
-
-		const controlMessages = [];
-		const controlChannel = {
-			send: async (message) => {
-				controlMessages.push(message);
-			},
-		};
-		utils.discord.getControlChannel = async () => controlChannel;
-		let deleteSessionCalls = 0;
-		utils.whatsapp = {
-			...stubWhatsappUtils(),
-			deleteSession: async () => {
-				deleteSessionCalls += 1;
-			},
-		};
-
-		const createdClients = [];
-		setClientFactoryOverrides({
-			createWhatsAppClient: () => {
-				const client = new FakeWhatsAppClient();
-				createdClients.push(client);
-				return client;
-			},
-			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
-		});
-
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		const client = await connectToWhatsApp(1);
-		client.authState = {
-			creds: {
-				registered: true,
-				me: { id: "123@s.whatsapp.net" },
-				account: { details: "present" },
-			},
-		};
-		const error = new Error("Connection was lost");
-		error.output = { statusCode: 408 };
-
-		client.ev.emit("connection.update", {
-			connection: "close",
-			lastDisconnect: { error },
-		});
-
-		const reconnected = await waitFor(() => createdClients.length >= 2, {
-			timeoutMs: 1500,
-		});
-
-		assert.equal(reconnected, true);
-		assert.equal(deleteSessionCalls, 0);
-		assert.deepEqual(controlMessages, [
-			"WhatsApp connection failed (timedOut (408)). Trying to reconnect! Retry #1",
-		]);
-	} finally {
-		state.logger = originalLogger;
-		state.shutdownRequested = originalShutdownRequested;
-		restoreObject(state.contacts, originalContacts);
-		utils.discord.getControlChannel = originalGetControlChannel;
-		utils.whatsapp = originalWhatsappUtils;
-		resetClientFactoryOverrides();
-	}
-});
-
-test("disconnect recovery distinguishes missed status acknowledgments from invalid sessions", async (t) => {
-	const { default: actions } = await import("../src/whatsappHandler.js");
-	const previousLogger = state.logger;
-	state.logger = { info() {}, warn() {}, error() {}, debug() {} };
-	t.after(() => {
-		state.logger = previousLogger;
+async function managed(
+	t,
+	{ creds = linkedCreds(), saveCreds = async () => {}, create, send } = {},
+) {
+	const previous = {
+		logger: state.logger,
+		waClient: state.waClient,
+		waConnection: state.waConnection,
+		shutdownRequested: state.shutdownRequested,
+	};
+	const messages = [],
+		clients = [],
+		warnings = [];
+	state.logger = {
+		info() {},
+		debug() {},
+		warn: (...args) => warnings.push(args),
+		error() {},
+	};
+	t.mock.method(utils.discord, "getControlChannel", async () => ({
+		send: send ?? (async (message) => messages.push(message)),
+	}));
+	const reset = t.mock.method(utils.whatsapp, "deleteSession", async () => {});
+	setClientFactoryOverrides({
+		getBaileysVersion: async () => ({ version: [1, 0, 0] }),
+		createWhatsAppClient(config) {
+			assert.equal(config.autoConnect, false);
+			const client = create ? create(config) : new FakeWhatsAppClient();
+			if (!create) client.config = config;
+			clients.push(client);
+			return client;
+		},
 	});
-	for (const [name, registered, statusCode, data, expectReset] of [
-		[
-			"linked via QR",
-			false,
-			500,
-			{ tag: "ack", attrs: { class: "status", type: "media" } },
-			false,
-		],
-		[
-			"registered",
-			true,
-			500,
-			{ tag: "ack", attrs: { class: "status", type: "media" } },
-			false,
-		],
-		["explicit logout", true, 401, undefined, true],
-		["linked QR session", false, 500, undefined, false],
-		["forbidden", true, 403, undefined, false],
-		["device mismatch", false, 411, undefined, false],
-		["replaced", true, 440, undefined, false],
-		[
-			"unrelated ack",
-			true,
-			500,
-			{ tag: "ack", attrs: { class: "message" } },
-			false,
-		],
-	]) {
-		await t.test(name, async (t) => {
-			const messages = [];
-			const clients = [];
-			const deleteSession = t.mock.method(
-				utils.whatsapp,
-				"deleteSession",
-				async () => {},
+	t.after(async () => {
+		await destroyWhatsApp();
+		resetClientFactoryOverrides();
+		Object.assign(state, previous);
+	});
+	const client = await connectToWhatsApp({
+		state: { creds, keys: { get: async () => ({}), set: async () => {} } },
+		saveCreds,
+	});
+	return { client, clients, reset, messages, warnings };
+}
+
+test("native backoff preserves linked QR and registered sessions including non-status 500s", async (t) => {
+	for (const registered of [false, true])
+		await t.test(String(registered), async (t) => {
+			const { client, clients, reset, messages } = await managed(t, {
+				creds: { ...linkedCreds(), registered },
+			});
+			assert.equal(Object.hasOwn(client.config, "version"), false);
+			for (const code of [408, 428, 500, 503]) {
+				const error = Object.assign(new Error("lost"), {
+					data: { tag: "ack", attrs: { class: "message" } },
+				});
+				assert.ok((await client.drop(code, { error })) > 0);
+			}
+			assert.ok(
+				(await client.drop(500, {
+					error: Object.assign(new Error(), {
+						data: { tag: "ack", attrs: { class: "status" } },
+					}),
+				})) > 0,
 			);
-			t.mock.method(utils.discord, "getControlChannel", async () => ({
-				send: async (message) => messages.push(message),
-			}));
-			setClientFactoryOverrides({
-				createWhatsAppClient: () => {
-					const client = new FakeWhatsAppClient();
-					clients.push(client);
-					return client;
-				},
-				getBaileysVersion: async () => ({ version: [1, 0, 0] }),
-			});
-			t.after(() => resetClientFactoryOverrides());
-			await actions.start();
-			const auth = clients[0].authState;
-			Object.assign(auth.creds, {
-				registered,
-				me: { id: "123@s.whatsapp.net" },
-			});
-			const error = Object.assign(new Error("Stream Errored (ack)"), {
-				output: { statusCode },
-				data,
-			});
-			clients[0].ev.emit("connection.update", {
-				connection: "close",
-				lastDisconnect: { error },
-			});
-			if ([403, 411, 440].includes(statusCode)) {
-				await t.waitFor(() => assert.equal(messages.length, 1));
-				assert.equal(clients.length, 1);
-				assert.equal(deleteSession.mock.callCount(), 0);
-				assert.match(messages[0], /refused|took over/);
-				return;
-			}
-			await t.waitFor(() => assert.equal(clients.length, 2));
-			assert.equal(deleteSession.mock.callCount(), expectReset ? 1 : 0);
-			if (expectReset) {
-				assert.match(messages.join("\n"), /rescan the QR code/);
-			} else {
-				assert.equal(clients[1].authState, auth);
-				assert.match(messages.join("\n"), /Trying to reconnect/);
-			}
+			assert.equal(await client.drop(428, { initiatedBy: "local" }), false);
+			assert.equal(clients.length, 1);
+			assert.equal(messages.length, 5);
+			assert.equal(reset.mock.callCount(), 0);
 		});
-	}
 });
 
-test("connection.update no-ops during shutdown", async () => {
-	const originalLogger = state.logger;
-	const originalShutdownRequested = state.shutdownRequested;
-	const originalContacts = snapshotObject(state.contacts);
-	const originalGetControlChannel = utils.discord.getControlChannel;
-	const originalWhatsappUtils = utils.whatsapp;
+test("Discord status failure does not block retry and shutdown blocks all retries", async (t) => {
+	const send = t.mock.fn(async () => {
+		throw new Error("unavailable");
+	});
+	const { client } = await managed(t, { send });
+	assert.ok((await client.drop(500)) > 0);
+	state.shutdownRequested = true;
+	assert.equal(await client.drop(500), false);
+	assert.equal(send.mock.callCount(), 1);
+});
 
-	try {
-		state.logger = { info() {}, error() {}, warn() {}, debug() {} };
-		state.shutdownRequested = false;
-		restoreObject(state.contacts, {});
+for (const code of [403, 411, 440])
+	test(`refusal ${code} stops without deleting the account`, async (t) => {
+		const { client, clients, reset, messages } = await managed(t);
+		assert.equal(await client.drop(code), false);
+		assert.equal(clients.length, 1);
+		assert.equal(reset.mock.callCount(), 0);
+		assert.match(messages[0], /refused|took over/);
+		assert.equal(client.destroyed, true);
+	});
 
-		let sendCalls = 0;
-		const controlChannel = {
-			send: async () => {
-				sendCalls += 1;
-			},
-		};
-		utils.discord.getControlChannel = async () => controlChannel;
-		utils.whatsapp = stubWhatsappUtils();
+test("515 waits for durable credentials, retries promptly once and redacts payloads", async (t) => {
+	const saved = Promise.withResolvers();
+	const { client, messages, warnings } = await managed(t, {
+		saveCreds: () => saved.promise,
+	});
+	const pending = client.drop(515, {
+		error: Object.assign(new Error("private"), {
+			output: { payload: "x".repeat(2000000) },
+		}),
+	});
+	await delay(0);
+	assert.deepEqual(messages, []);
+	saved.resolve();
+	assert.equal(await pending, 0);
+	assert.ok((await client.drop(515, { attempt: 2 })) > 0);
+	assert.match(messages[0], /saved session/);
+	assert.ok(warnings.length && JSON.stringify(warnings).length < 2000);
+	assert.doesNotMatch(JSON.stringify(warnings), /private/);
+});
 
-		const createdClients = [];
-		setClientFactoryOverrides({
-			createWhatsAppClient: () => {
-				const client = new FakeWhatsAppClient();
-				createdClients.push(client);
-				return client;
-			},
-			getBaileysVersion: async () => ({ version: [1, 0, 0] }),
+for (const partial of [true, false])
+	test(`${partial ? "stale QR stub" : "confirmed logout"} destroys and drains before reset and fresh pairing`, async (t) => {
+		const saved = Promise.withResolvers();
+		const { client, clients, reset } = await managed(t, {
+			creds: partial ? { me: { id: "123@s.whatsapp.net" } } : linkedCreds(),
+			saveCreds: () => saved.promise,
 		});
-
-		const { connectToWhatsApp } = await import("../src/whatsappHandler.js");
-		const client = await connectToWhatsApp(1);
-		assert.equal(createdClients.length, 1);
-
-		state.shutdownRequested = true;
-
-		let unhandled;
-		const onUnhandled = (reason) => {
-			unhandled = reason;
-		};
-		process.once("unhandledRejection", onUnhandled);
-
-		client.ev.emit("connection.update", {
-			connection: "close",
-			lastDisconnect: { error: { output: { statusCode: 500 } } },
+		const order = [];
+		const destroyed = Promise.withResolvers();
+		t.mock.method(client, "destroy", async () => {
+			await destroyed.promise;
+			order.push("destroy");
 		});
+		reset.mock.mockImplementation(async () => order.push("reset"));
+		t.mock.method(storage, "whatsappAuth", async () => ({
+			state: { creds: {} },
+			saveCreds: async () => {},
+		}));
+		client.ev.emit("creds.update", {});
+		const drop = partial
+			? client.drop(408, {
+					error: new Error("QR refs attempts ended"),
+					initiatedBy: "local",
+				})
+			: client.drop(401);
+		await delay(0);
+		assert.equal(reset.mock.callCount(), 0);
+		saved.resolve();
+		assert.equal(await drop, false);
+		assert.deepEqual(order, []);
+		destroyed.resolve();
+		await t.waitFor(() => assert.equal(clients.length, 2));
+		assert.deepEqual(order, ["destroy", "reset"]);
+		assert.equal(client.ev.listenerCount("connection.update"), 0);
+		assert.equal(clients[1].config.version[0], 1);
+	});
 
-		await delay(50);
-		process.removeListener("unhandledRejection", onUnhandled);
+test("QR timeout does not clear a linked device with registered false", async (t) => {
+	const { client, reset } = await managed(t);
+	await client.drop(408, {
+		error: new Error("QR refs attempts ended"),
+		initiatedBy: "local",
+	});
+	assert.equal(reset.mock.callCount(), 0);
+});
 
-		assert.equal(unhandled, undefined);
-		assert.equal(createdClients.length, 1);
-		assert.equal(sendCalls, 0);
-	} finally {
-		state.logger = originalLogger;
-		state.shutdownRequested = originalShutdownRequested;
-		restoreObject(state.contacts, originalContacts);
-		utils.discord.getControlChannel = originalGetControlChannel;
-		utils.whatsapp = originalWhatsappUtils;
-		resetClientFactoryOverrides();
+test("failed local saves prevent restart, pairing and automatic retry", async (t) => {
+	for (const reason of ["update", "515", "sqlite"])
+		await t.test(reason, async (t) => {
+			const { client, clients, reset, messages } = await managed(t, {
+				saveCreds: async () => {
+					throw new Error("private");
+				},
+			});
+			if (reason === "update") client.ev.emit("creds.update", {});
+			const error =
+				reason === "sqlite"
+					? Object.assign(new Error(), { code: "ERR_SQLITE_ERROR" })
+					: new Error();
+			assert.equal(
+				await client.drop(reason === "515" ? 515 : 500, { error }),
+				false,
+			);
+			await t.waitFor(() => assert.equal(client.destroyed, true));
+			assert.equal(clients.length, 1);
+			assert.equal(reset.mock.callCount(), 0);
+			assert.match(messages[0], /storage/);
+		});
+});
+
+test("one subscription and one raw ACK listener across reconnects, then final cleanup", async (t) => {
+	const { client } = await managed(t);
+	client.subscribeNewsletterUpdates = t.mock.fn(async () => ({
+		duration: 900,
+	}));
+	for (let i = 0; i < 3; i++) {
+		await ensureNewsletterLiveUpdatesSubscription(client, "123@newsletter");
+		await ensureNewsletterLiveUpdatesSubscription(client, "123@newsletter");
+		client.ev.emit("group-participants.update", { id: "123@g.us" });
+		await client.drop(503);
+		assert.equal(client.ws.listenerCount("CB:ack,class:message"), 1);
+		assert.equal(client.ev.listenerCount("messages.upsert"), 1);
 	}
+	assert.equal(client.subscribeNewsletterUpdates.mock.callCount(), 3);
+	client.ws.emit("CB:ack,class:message", {
+		attrs: { id: "after-retry", from: "123@newsletter", error: "405" },
+	});
+	assert.equal(getNewsletterAckError("after-retry"), "405");
+	const destroy = t.mock.method(client, "destroy");
+	await Promise.all([destroyWhatsApp(), destroyWhatsApp()]);
+	assert.equal(destroy.mock.callCount(), 1);
+	assert.equal(client.ws.listenerCount("CB:ack,class:message"), 0);
+	assert.equal(client.ev.listenerCount("messages.upsert"), 0);
+});
+
+test("installed Baileys keeps its emitter, cancels backoff and never opens a real transport", async (t) => {
+	const connect = t.mock.fn();
+	const { client, clients } = await managed(t, {
+		creds: { ...initAuthCreds(), ...linkedCreds() },
+		create(config) {
+			const socket = makeWASocket(config);
+			socket.ws.connect = connect;
+			return socket;
+		},
+	});
+	const { ws, ev } = client;
+	assert.equal(connect.mock.callCount(), 1);
+	ws.emit("CB:failure", { tag: "failure", attrs: { reason: "515" } });
+	await t.waitFor(() => assert.equal(connect.mock.callCount(), 2));
+	assert.equal(client.ws, ws);
+	assert.equal(client.ev, ev);
+	ws.emit("CB:failure", { tag: "failure", attrs: { reason: "503" } });
+	await t.waitFor(() => assert.equal(client.getStatus(), "reconnecting"));
+	state.shutdownRequested = true;
+	await destroyWhatsApp();
+	assert.equal(client.getStatus(), "destroyed");
+	assert.equal(clients.length, 1);
+	assert.equal(connect.mock.callCount(), 2);
+});
+
+test("explicit restart waits for final credentials and stops before writing a flag if SQLite close fails", async (t) => {
+	const { requestSafeRestart } = await import("../src/discord/restart.js");
+	const order = [];
+	const saved = Promise.withResolvers();
+	const { client } = await managed(t, {
+		saveCreds: async () => {
+			order.push("save credentials");
+			await saved.promise;
+		},
+	});
+	t.mock.method(storage, "save", async () => order.push("save app"));
+	t.mock.method(storage, "close", async () => {
+		order.push("close");
+		throw new Error("failed");
+	});
+	const reply = t.mock.fn(async () => {});
+	const restart = requestSafeRestart({ reply });
+	await t.waitFor(() => assert.equal(order.length, 1));
+	assert.equal(client.destroyed, true);
+	assert.deepEqual(order, ["save credentials"]);
+	saved.resolve();
+	await restart;
+	assert.deepEqual(order, ["save credentials", "save app", "close"]);
+	assert.match(reply.mock.calls[0].arguments[0], /Restart stopped/);
+});
+
+test("a failed destroy never resets a logged out socket", async (t) => {
+	const { client, reset, clients } = await managed(t);
+	t.mock.method(client, "destroy", async () => {
+		throw new Error("close failed");
+	});
+	assert.equal(await client.drop(401), false);
+	await delay(0);
+	assert.equal(reset.mock.callCount(), 0);
+	assert.equal(clients.length, 1);
 });

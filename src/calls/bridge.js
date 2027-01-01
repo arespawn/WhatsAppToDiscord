@@ -89,6 +89,7 @@ export class CallBridge {
 			safe(this.detach());
 			this.socket = socket;
 		}
+		this.connected = true;
 		if (!eligible() || this.manager) return;
 		try {
 			this.media = this.runtime();
@@ -137,12 +138,27 @@ export class CallBridge {
 			state.logger?.warn?.(this.engineIssue);
 		}
 	}
+	clearPendingOffers() {
+		this.resolving.clear();
+		for (const session of this.unanswered.values())
+			clearTimeout(session.missedTimer);
+		this.unanswered.clear();
+	}
+	// The VoIP manager owns one stanza handler on the logical socket. It
+	// observes connection loss itself, but Discord resources are ours.
+	async disconnected(socket) {
+		if (socket !== this.socket) return;
+		this.connected = false;
+		this.clearPendingOffers();
+		await this.finish(this.current, "Disconnected");
+	}
 	async detach(socket = this.socket) {
 		if (socket !== this.socket) return;
 		const manager = this.manager;
+		this.connected = false;
 		this.socket = null;
 		this.manager = null;
-		this.unanswered.clear();
+		this.clearPendingOffers();
 		await Promise.allSettled([
 			this.finish(this.current, "Disconnected"),
 			manager?.destroy(),
@@ -154,13 +170,14 @@ export class CallBridge {
 		if (!eligible()) {
 			const manager = this.manager;
 			this.manager = null;
-			this.unanswered.clear();
+			this.clearPendingOffers();
 			await Promise.allSettled([
 				this.finish(this.current, "Calling disabled"),
 				manager?.destroy(),
 			]);
 			return;
 		}
+		if (!this.connected) return;
 		this.attach(socket);
 		const s = this.current;
 		if (s?.phase === "voicemail" && !config().receptionist)
@@ -198,6 +215,7 @@ export class CallBridge {
 	}
 	async incoming(offer, manager) {
 		if (
+			!this.connected ||
 			manager !== this.manager ||
 			offer.isGroup ||
 			offer.isVoiceChat ||
@@ -215,7 +233,8 @@ export class CallBridge {
 		try {
 			await this.resolveOffer(offer, manager, pending);
 		} finally {
-			this.resolving.delete(offer.id);
+			if (this.resolving.get(offer.id) === pending)
+				this.resolving.delete(offer.id);
 		}
 	}
 	async resolveOffer(offer, manager, pending) {
@@ -224,7 +243,13 @@ export class CallBridge {
 		const alias = await localAlias(this.socket, sender);
 		const jid = utils.whatsapp.resolveKnownJid(sender, alias);
 		const alt = jid === sender ? alias : sender;
-		if (!allowed(jid, alt) || !eligible() || this.manager !== manager) return;
+		if (
+			!allowed(jid, alt) ||
+			!eligible() ||
+			this.manager !== manager ||
+			this.resolving.get(offer.id) !== pending
+		)
+			return;
 		await utils.discord.getOrCreateChannel(jid);
 		const target = await utils.discord.getChannel(
 			getChatTargetChannelId(state.chats[jid]),
@@ -234,6 +259,7 @@ export class CallBridge {
 			target.guild.id !== state.settings.GuildID ||
 			!eligible() ||
 			this.manager !== manager ||
+			this.resolving.get(offer.id) !== pending ||
 			!allowed(jid, alt)
 		)
 			return;
@@ -303,7 +329,7 @@ export class CallBridge {
 		if (!this.validOffer(s) || config().reply === "off") return;
 		const id = s.offer.id;
 		this.unanswered.set(id, s);
-		setTimeout(() => {
+		s.missedTimer = setTimeout(() => {
 			if (this.unanswered.get(id) === s) this.unanswered.delete(id);
 		}, 75000).unref();
 	}
@@ -311,9 +337,10 @@ export class CallBridge {
 		return s.offer && this.manager?.ringing.has(s.offer.id) && this.routable(s);
 	}
 	notice(manager, id, status, reply = false) {
-		if (manager !== this.manager) return;
+		if (!this.connected || manager !== this.manager) return;
 		const waiting = this.unanswered.get(id);
 		if (waiting) {
+			clearTimeout(waiting.missedTimer);
 			this.unanswered.delete(id);
 			if (reply) this.reply(waiting);
 			return;
@@ -354,7 +381,7 @@ export class CallBridge {
 		const target = interaction.channel;
 		const candidates = utils.discord.channelIdToJids(target.id);
 		const jid = candidates[0];
-		if (!permitted() || !config().enabled || !this.socket)
+		if (!permitted() || !config().enabled || !this.connected)
 			return "Calling is off or WhatsApp is disconnected.";
 		if (!this.manager)
 			return "The call engine is unavailable. Check /calls status in the control channel.";

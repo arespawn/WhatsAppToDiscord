@@ -276,7 +276,7 @@ export const callCommands = {
 						c.roles.length +
 						" roles",
 					"WhatsApp " +
-						(calls.socket ? "connected" : "disconnected") +
+						(calls.connected ? "connected" : "disconnected") +
 						" · Call engine " +
 						(calls.manager ? "loaded" : "inactive") +
 						" · " +

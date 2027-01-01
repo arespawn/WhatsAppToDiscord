@@ -6,7 +6,9 @@ Start with `logs.txt` and, when using the watchdog runner, `terminal.log`. Incre
 
 ### Pairing ends with `restartRequired (515)`
 
-WhatsApp can require a socket restart immediately after successful pairing. WA2DC saves credentials and reconnects; wait for the next control-channel status before retrying.
+WhatsApp can request a new connection immediately after successful pairing. WA2DC saves credentials and reconnects promptly on the first request. Repeated failures back off. Wait for the next control-channel status before retrying.
+
+Linked sessions retry temporary disconnects automatically. A dropped connection ends any active call or voicemail. Place a new call after reconnection. For 403, 411 or 440, check access, linked devices and competing clients before restarting. If a local save fails, stop and check storage before restarting. Keep the current session files intact.
 
 ### Pairing times out with `QR refs attempts ended (408)`
 

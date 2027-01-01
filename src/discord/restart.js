@@ -4,6 +4,7 @@ import { RUNTIME_CLEANUP_TIMEOUT_MS, settleWithin } from "../shutdown.js";
 import state from "../state.js";
 import storage from "../storage.js";
 import utils from "../utils.js";
+import { destroyWhatsApp } from "../whatsappHandler.js";
 
 let restartInProgress = false;
 const requestSafeRestart = async (
@@ -22,13 +23,22 @@ const requestSafeRestart = async (
 	restartInProgress = true;
 	state.shutdownRequested = true;
 
-	try {
+	// Cancel native backoff immediately. Do not arm the watchdog if a
+	// credential write or database close fails or is still pending.
+	const flush = await settleWithin(async () => {
+		const saved = await destroyWhatsApp();
 		await storage.save();
-	} catch (err) {
+		await storage.close();
+		return saved;
+	}, RUNTIME_CLEANUP_TIMEOUT_MS);
+	if (flush.status !== "fulfilled" || !flush.value) {
 		restartInProgress = false;
-		state.shutdownRequested = false;
-		state.logger?.error({ err }, "Failed to save state before restart");
-		await ctx.reply("Failed to save state; restart aborted. Check logs.");
+		state.logger?.error(
+			"Could not finish saving WhatsApp and bridge state before restart.",
+		);
+		await ctx.reply(
+			"Restart stopped. Check storage and restart WA2DC manually after recovery.",
+		);
 		return;
 	}
 
@@ -70,26 +80,6 @@ const requestSafeRestart = async (
 		utils.stopDownloadServer();
 	} catch (err) {
 		void err;
-	}
-	try {
-		await settleWithin(
-			() => state.waClient?.end?.(new Error("Restart requested")),
-			RUNTIME_CLEANUP_TIMEOUT_MS,
-		);
-	} catch (err) {
-		void err;
-	}
-	try {
-		state.waClient?.ws?.close?.();
-	} catch (err) {
-		void err;
-	}
-	const flush = await settleWithin(
-		() => storage.closeAuth(),
-		RUNTIME_CLEANUP_TIMEOUT_MS,
-	);
-	if (flush.status !== "fulfilled") {
-		state.logger?.error("Could not flush WhatsApp storage before restarting.");
 	}
 	try {
 		state.dcClient?.destroy?.();

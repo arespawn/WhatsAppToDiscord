@@ -1209,3 +1209,89 @@ test("normal hangup and silence never trigger a voicemail failure reply", async 
 	await run();
 	assert.equal(sent.callCount(), 0);
 });
+
+test("one pinned VoIP stanza handler survives transport changes and detaches only on final close", async (t) => {
+	const { bridge } = setup(t);
+	const { voip } = bridge.media;
+	await bridge.detach();
+	const { CallManager } = loadVoiceRuntime().voip;
+	const socket = {
+		ev: new EventEmitter(),
+		signalRepository: { lidMapping: {} },
+		setCallStanzaHandler: t.mock.fn(),
+	};
+	const disconnect = t.mock.fn();
+	voip.createCallManager = (sock, options) =>
+		new CallManager(sock, options, () => ({ disconnect }));
+	bridge.attach(socket);
+	const manager = bridge.manager;
+	await manager.ready;
+	for (let i = 0; i < 3; i++) {
+		socket.ev.emit("connection.update", { connection: "close" });
+		await bridge.disconnected(socket);
+		bridge.attach(socket);
+		assert.equal(bridge.manager, manager);
+		assert.equal(socket.ev.listenerCount("call"), 1);
+		assert.equal(socket.ev.listenerCount("connection.update"), 1);
+	}
+	assert.equal(disconnect.mock.callCount(), 3);
+	assert.equal(socket.setCallStanzaHandler.mock.callCount(), 1);
+	await bridge.detach();
+	assert.equal(socket.setCallStanzaHandler.mock.callCount(), 2);
+	assert.equal(
+		socket.setCallStanzaHandler.mock.calls[1].arguments[0],
+		undefined,
+	);
+	assert.equal(socket.ev.listenerCount("connection.update"), 0);
+	assert.equal(socket.ev.listenerCount("call"), 0);
+});
+
+test("reopening permits fresh incoming, outbound and voicemail calls without reviving pending offers", async (t) => {
+	const {
+		bridge,
+		manager,
+		offer,
+		interaction,
+		action,
+		room,
+		audio,
+		removeRoom,
+		call,
+	} = setup(t);
+	const socket = bridge.socket;
+	const stale = bridge.incoming(offer, manager);
+	await bridge.disconnected(socket);
+	await bridge.refresh();
+	assert.match(await bridge.dial(interaction("1")), /disconnected/);
+	bridge.attach(socket);
+	await stale;
+	assert.ok(!bridge.current);
+	await bridge.incoming(offer, manager);
+	room.members.set("1", member("1"));
+	await action("1", "answer");
+	await flush();
+	assert.equal(bridge.current.phase, "active");
+	await bridge.disconnected(socket);
+	assert.equal(audio.close.mock.callCount(), 1);
+	assert.equal(removeRoom.mock.callCount(), 1);
+	assert.equal(call.hangup.mock.callCount(), 1);
+	bridge.attach(socket);
+	await bridge.dial(interaction("1"));
+	await flush();
+	assert.equal(manager.place.mock.callCount(), 1);
+	await bridge.disconnected(socket);
+	bridge.attach(socket);
+	state.settings.Calls.receptionist = true;
+	bridge.greet = t.mock.fn(async () => {});
+	const stream = new PassThrough();
+	call.receiver = { subscribe: () => stream };
+	await bridge.incoming(offer, manager);
+	const recording = bridge.expire(bridge.current);
+	await flush();
+	assert.equal(bridge.greet.mock.callCount(), 1);
+	await bridge.disconnected(socket);
+	await recording;
+	assert.equal(bridge.current, null);
+	assert.equal(manager.listenerCount("incoming"), 1);
+	assert.equal(socket.sendMessage.mock.callCount(), 0);
+});

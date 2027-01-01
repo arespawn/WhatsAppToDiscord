@@ -131,6 +131,9 @@ test("WhatsApp sendMessage wrapper prefers PN when available", async () => {
 		const pnJid = "14155550123@s.whatsapp.net";
 
 		class FakeWhatsAppClient {
+			async connect() {}
+			registerConnectionEndHandler() {}
+			registerSocketEndHandler() {}
 			constructor() {
 				this.ev = new EventEmitter();
 				this.ws = { on() {} };

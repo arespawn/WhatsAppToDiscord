@@ -1,4 +1,4 @@
-import { DisconnectReason } from "baileys";
+import { DisconnectReason, defaultReconnectPolicy } from "baileys";
 
 export const isLinkedWhatsAppAuth = (creds) =>
 	Boolean(creds?.registered || (creds?.me?.id && creds.account));
@@ -26,18 +26,27 @@ const shouldResetPartialWhatsAppAuth = ({ creds, error } = {}) => {
 		getDisconnectMessage(error).includes("QR refs attempts ended")
 	);
 };
-const getReconnectDelayMs = (retry) => {
-	if (retry <= 3) {
-		return 0;
-	}
-	const slowAttempt = retry - 3;
-	const baseDelay = 5000;
-	const maxDelay = 60000;
-	return Math.min(baseDelay * 2 ** (slowAttempt - 1), maxDelay);
-};
 
-export {
-	getBaileysStatusCode,
-	getReconnectDelayMs,
-	shouldResetPartialWhatsAppAuth,
-};
+// The phone-code handshake sets me before the phone has linked the device.
+// Baileys only checks me.id, so supply the stronger WA2DC login test.
+export function reconnectDelay(context, creds) {
+	if (isLocalStorageFailure(context.error)) return false;
+	return defaultReconnectPolicy({
+		...context,
+		statusCode: context.statusCode ?? getBaileysStatusCode(context.error),
+		isLoggedIn: isLinkedWhatsAppAuth(creds),
+	});
+}
+
+export function isLocalStorageFailure(error) {
+	for (let depth = 0; error && depth < 4; depth++, error = error.cause) {
+		if (
+			/^(?:ERR_)?SQLITE(?:_|$)/.test(error.code) ||
+			["ENOSPC", "EROFS", "EDQUOT"].includes(error.code)
+		)
+			return true;
+	}
+	return false;
+}
+
+export { getBaileysStatusCode, shouldResetPartialWhatsAppAuth };

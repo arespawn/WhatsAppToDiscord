@@ -169,6 +169,11 @@ const setupWhatsAppHarness = async ({
 		state.dcClient.on("whatsappPin", (payload) => forwarded.pins.push(payload));
 
 		class FakeWhatsAppClient {
+			async connect() {}
+			registerConnectionEndHandler(handler) {
+				this.endConnection = handler;
+			}
+			registerSocketEndHandler() {}
 			constructor() {
 				this.ev = new EventEmitter();
 				this.sendCalls = [];
@@ -337,6 +342,39 @@ const post = (harness, jid, id, content, reference) =>
 			mentions: { users: new Map(), members: new Map(), roles: new Map() },
 		},
 	});
+
+test("late offline messages cross once after repeated managed reconnects", async () => {
+	const harness = await setupWhatsAppHarness();
+	try {
+		const client = harness.fakeClient;
+		for (let i = 0; i < 3; i++) {
+			const error = { output: { statusCode: 500 } };
+			await client.endConnection(error);
+			client.ev.emit("connection.update", {
+				connection: "close",
+				lastDisconnect: { error },
+			});
+			client.ev.emit("connection.update", { connection: "connecting" });
+			client.ev.emit("connection.update", { connection: "open" });
+		}
+		client.ev.emit("messages.upsert", {
+			type: "append",
+			messages: [
+				{
+					key: { id: "delayed-1", remoteJid: "jid@s.whatsapp.net" },
+					message: "delayed message",
+				},
+			],
+		});
+		await delay(0);
+		assert.deepEqual(
+			harness.forwarded.messages.map(({ id }) => id),
+			["delayed-1"],
+		);
+	} finally {
+		harness.cleanup();
+	}
+});
 
 test("WhatsApp message emits Discord event", async () => {
 	const harness = await setupWhatsAppHarness();

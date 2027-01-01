@@ -28,7 +28,6 @@ import {
 	formatDisconnectReason,
 	logWhatsAppStartupMemoryProbe,
 	shouldSyncWhatsAppHistoryMessage,
-	summarizeDisconnectError,
 } from "./whatsapp/logging.js";
 import { registerMessageActions } from "./whatsapp/messageActions.js";
 import { getStoredMessageWithJidFallback } from "./whatsapp/messageStore.js";
@@ -38,27 +37,36 @@ import { registerOutgoingMessages } from "./whatsapp/outbound.js";
 import { createReactionEchoes } from "./whatsapp/reactionEchoes.js";
 import {
 	getBaileysStatusCode,
-	getReconnectDelayMs,
+	isLocalStorageFailure,
+	reconnectDelay,
 	shouldResetPartialWhatsAppAuth,
 } from "./whatsapp/reconnect.js";
-import { sleep } from "./whatsapp/routing.js";
 import {
 	createSocketListeners,
 	disposeSocketListeners,
 } from "./whatsapp/socketListeners.js";
+import { clearNewsletterSubscriptions } from "./whatsapp/subscriptions.js";
 
 export { WHATSAPP_BROWSER_PROFILE_ENV } from "./contracts.js";
 
-let authState;
-let saveState;
+const stops = new WeakMap();
+
+// All exit paths share the same promise. A second Baileys destroy() call
+// does not wait for the full cleanup started by the first one.
+export async function destroyWhatsApp(client = state.waClient) {
+	return stops.get(client)?.() ?? true;
+}
 let groupCachePruneInterval = null;
-let currentWhatsAppBrowser = resolveWhatsAppBrowserProfile();
-const connectToWhatsApp = async (retry = 1) => {
+const connectToWhatsApp = async (
+	{ state: authState, saveCreds } = {},
+	currentWhatsAppBrowser = resolveWhatsAppBrowserProfile(),
+) => {
 	const echoes = createReactionEchoes();
 	const controlChannel = await utils.discord
 		.getControlChannel()
 		.catch(() => null);
 	const { version } = await getBaileysVersion(authState?.creds);
+	if (state.shutdownRequested) return;
 	const sendControlMessage = async (message) => {
 		if (!controlChannel || state.shutdownRequested) {
 			return;
@@ -87,7 +95,29 @@ const connectToWhatsApp = async (retry = 1) => {
 		browserProfile: serializeWhatsAppBrowserProfile(currentWhatsAppBrowser),
 	});
 
+	let stopping = false;
+	let failed = false;
+	let generation = 0;
+	const current = () =>
+		!stopping &&
+		!failed &&
+		!state.shutdownRequested &&
+		state.waClient === client;
 	const client = createWhatsAppClient({
+		autoConnect: false,
+		reconnect(context) {
+			if (!current()) return false;
+			const delay = reconnectDelay(context, client.authState?.creds);
+			if (delay !== false) {
+				const code = context.statusCode ?? getBaileysStatusCode(context.error);
+				void sendControlMessage(
+					code === DisconnectReason.restartRequired && context.attempt === 1
+						? "WhatsApp pairing restart requested. Reconnecting with the saved session..."
+						: `WhatsApp connection failed (${formatDisconnectReason(code)}). Reconnecting in ${Math.ceil(delay / 1000)}s (attempt ${context.attempt}).`,
+				);
+			}
+			return delay;
+		},
 		...(version && { version }),
 		printQRInTerminal: false,
 		auth: authState,
@@ -130,29 +160,113 @@ const connectToWhatsApp = async (retry = 1) => {
 	const groupRefreshScheduler = createGroupRefreshScheduler({
 		refreshFn: createGroupRefresh(client),
 	});
-	const credsListener = async () => {
-		state.waConnection = {
-			...(state.waConnection || {}),
-			registered: authState?.creds?.registered ?? null,
-		};
-		try {
-			await saveState?.();
-		} catch {
-			state.logger?.error(
-				"Could not save WhatsApp credentials. Check storage before restarting.",
-			);
-		}
-	};
 	const { onEvent, onSocket } = createSocketListeners(client, () =>
 		groupRefreshScheduler.clearAll(),
 	);
-	onEvent("creds.update", credsListener);
+	const pendingSaves = new Set();
+	const storageFailure = () => {
+		if (failed) return;
+		failed = true;
+		const message =
+			"WhatsApp stopped because local credentials could not be saved. Check storage before restarting.";
+		state.logger?.error(message);
+		void sendControlMessage(message);
+	};
+	const save = async () => {
+		if (failed) return;
+		try {
+			await saveCreds?.();
+		} catch {
+			storageFailure();
+		}
+	};
+	const drain = async () => {
+		while (pendingSaves.size) await Promise.all(pendingSaves);
+	};
+	let closing;
+	const stop = () => {
+		if (closing) return closing;
+		stopping = true;
+		closing = (async () => {
+			try {
+				const [socket, voice] = await Promise.allSettled([
+					client.destroy(),
+					calls.detach(client),
+				]);
+				await drain();
+				if (socket.status === "rejected" || voice.status === "rejected") {
+					state.logger?.error(
+						"Could not finish WhatsApp shutdown. Check the session before restarting.",
+					);
+					return false;
+				}
+				if (state.shutdownRequested) await save();
+				return !failed;
+			} finally {
+				disposeSocketListeners(client);
+				if (state.waClient === client) {
+					state.waClient = null;
+					state.waConnection = {
+						...state.waConnection,
+						connection: "close",
+						hasQr: false,
+						qrAt: 0,
+						qrWindow: null,
+					};
+				}
+			}
+		})();
+		return closing;
+	};
+	stops.set(client, stop);
+	onEvent("creds.update", () => {
+		if (client === state.waClient)
+			state.waConnection.registered =
+				client.authState?.creds?.registered ?? null;
+		const pending = save();
+		pendingSaves.add(pending);
+		void pending.then(() => {
+			pendingSaves.delete(pending);
+			if (failed && !stopping) void stop().catch(storageFailure);
+		});
+	});
+
+	// Runs before the close event and the synchronous native retry policy.
+	client.registerConnectionEndHandler(async (error) => {
+		generation++;
+		groupRefreshScheduler.clearAll();
+		clearNewsletterSubscriptions(client);
+		if (state.waClient === client) {
+			clearBrowserProfileHealthyTimer();
+			groupMetadataCache.clear();
+		}
+		if (isLocalStorageFailure(error)) storageFailure();
+		await drain();
+		if (
+			!stopping &&
+			getBaileysStatusCode(error) === DisconnectReason.restartRequired
+		)
+			await save();
+	});
+	client.registerSocketEndHandler(async (error) => {
+		// The auth store can end a socket directly on loss of its claim.
+		if (!stopping) {
+			stopping = true;
+			if (getBaileysStatusCode(error) === DisconnectReason.connectionReplaced)
+				void sendControlMessage(
+					"Another socket took over this WhatsApp account. Stop the other client before restarting WA2DC.",
+				);
+			else storageFailure();
+			await calls.detach(client);
+			disposeSocketListeners(client);
+			if (state.waClient === client) state.waClient = null;
+		}
+		await drain();
+	});
 
 	onEvent("connection.update", async (update) => {
 		try {
-			if (update.connection === "close" || state.shutdownRequested)
-				disposeSocketListeners(client);
-			if (state.shutdownRequested) {
+			if (stopping || client !== state.waClient || state.shutdownRequested) {
 				return;
 			}
 
@@ -189,130 +303,79 @@ const connectToWhatsApp = async (retry = 1) => {
 				utils.whatsapp.sendQR(qr);
 			}
 			if (connection === "close") {
-				void calls.detach(client);
-				clearBrowserProfileHealthyTimer();
-
-				groupMetadataCache.clear();
 				const error = lastDisconnect?.error;
 				const statusCode = getBaileysStatusCode(error);
-				// Baileys also uses badSession as a fallback for uncoded stream errors.
-				const missedStatusAck =
-					statusCode === DisconnectReason.badSession &&
-					error?.data?.tag === "ack" &&
-					error.data.attrs?.class === "status";
-				state.logger.warn(
-					{
-						disconnect: summarizeDisconnectError(lastDisconnect?.error),
-					},
-					"WhatsApp connection closed.",
-				);
-				if (
-					shouldResetPartialWhatsAppAuth({
-						creds: client.authState?.creds || authState?.creds,
-						error: lastDisconnect?.error,
-					})
-				) {
-					await sendControlMessage(
-						"WhatsApp pairing ended with a stale partial session. WA2DC cleared the WhatsApp auth state; scan the next fresh QR code or request a fresh pairing code.",
-					);
+				state.logger?.warn({ statusCode }, "WhatsApp connection closed.");
+				if (isLocalStorageFailure(error)) storageFailure();
+				if (failed) {
+					await stop();
+					return;
+				}
+				const partial = shouldResetPartialWhatsAppAuth({
+					creds: client.authState?.creds,
+					error,
+				});
+				const logout = statusCode === DisconnectReason.loggedOut;
+				if (partial || logout) {
+					if (!(await stop()) || state.shutdownRequested) return;
 					await utils.whatsapp.deleteSession();
-					await actions.start(true);
+					if (state.shutdownRequested) return;
+					void sendControlMessage(
+						partial
+							? "WhatsApp pairing ended with a stale partial session. WA2DC cleared the WhatsApp auth state; scan the next fresh QR code or request a fresh pairing code."
+							: "WhatsApp session invalid. Please rescan the QR code.",
+					);
+					await actions.start();
 					return;
 				}
 				if (
 					statusCode === DisconnectReason.forbidden ||
 					statusCode === DisconnectReason.multideviceMismatch
 				) {
-					await sendControlMessage(
+					void sendControlMessage(
 						`WhatsApp refused this session (${statusCode}). Check the linked device before restarting. Your session was kept.`,
 					);
-					return;
-				}
-				if (statusCode === DisconnectReason.loggedOut) {
-					await sendControlMessage(
-						"WhatsApp session invalid. Please rescan the QR code.",
-					);
-					await utils.whatsapp.deleteSession();
-					await actions.start(true);
-					return;
-				}
-				if (statusCode === DisconnectReason.restartRequired) {
-					await Promise.resolve(saveState?.()).catch((err) => {
-						state.logger?.warn(
-							{ err },
-							"Failed to save WhatsApp creds before restartRequired reconnect.",
-						);
-					});
-					await sendControlMessage(
-						"WhatsApp pairing restart requested. Reconnecting with the saved session...",
-					);
-					if (!state.shutdownRequested) {
-						await connectToWhatsApp(1);
-					}
-					return;
-				}
-				if (statusCode === DisconnectReason.connectionReplaced) {
-					await sendControlMessage(
+					await stop();
+				} else if (statusCode === DisconnectReason.connectionReplaced) {
+					void sendControlMessage(
 						"Another socket took over this WhatsApp account. Stop the other client before restarting WA2DC.",
 					);
-					return;
-				}
-				const delayMs = getReconnectDelayMs(retry);
-				const humanReason = missedStatusAck
-					? "missed status acknowledgment"
-					: formatDisconnectReason(statusCode);
-				if (delayMs === 0) {
-					await sendControlMessage(
-						`WhatsApp connection failed (${humanReason}). Trying to reconnect! Retry #${retry}`,
-					);
+					await stop();
 				} else {
-					const delaySeconds = Math.round(delayMs / 1000);
-					await sendControlMessage(
-						`WhatsApp connection failed (${humanReason}). Waiting ${delaySeconds} seconds before trying to reconnect! Retry #${retry}.`,
-					);
-					await sleep(delayMs);
-				}
-				if (!state.shutdownRequested) {
-					await connectToWhatsApp(retry + 1);
+					await calls.disconnected(client);
 				}
 				return;
 			} else if (connection === "open") {
-				state.waClient = client;
+				const opened = generation;
 				calls.attach(client);
-
-				retry = 1;
 				logWhatsAppStartupMemoryProbe("after-connection-update-open", {
 					browserProfile: serializeWhatsAppBrowserProfile(
 						currentWhatsAppBrowser,
 					),
 				});
-				await saveWhatsAppBrowserProfile(currentWhatsAppBrowser).catch(
-					(err) => {
-						state.logger?.warn(
-							{ err },
-							"Failed to persist WhatsApp browser profile.",
-						);
-					},
-				);
-				await clearWhatsAppPairingCodeBrowserProfile().catch((err) => {
-					state.logger?.warn(
-						{ err },
-						"Failed to clear WhatsApp pairing-code browser profile.",
-					);
-				});
+				try {
+					await saveWhatsAppBrowserProfile(currentWhatsAppBrowser);
+					if (!current() || generation !== opened) return;
+					await clearWhatsAppPairingCodeBrowserProfile();
+				} catch {
+					storageFailure();
+					await stop();
+					return;
+				}
+				if (!current() || generation !== opened) return;
 				scheduleWhatsAppBrowserProfileHealthyMarker(currentWhatsAppBrowser);
 				await sendControlMessage("WhatsApp connection successfully opened!");
 
+				if (!current() || generation !== opened) return;
 				try {
 					await migrateLegacyChats(client);
 				} catch (err) {
 					state.logger?.error(err);
 				}
 			}
-		} catch (err) {
-			state.logger?.warn(
-				{ err },
-				"Failed to handle WhatsApp connection.update",
+		} catch {
+			state.logger?.error(
+				"Could not complete the WhatsApp connection update. Check local storage before restarting.",
 			);
 		}
 	});
@@ -323,64 +386,81 @@ const connectToWhatsApp = async (retry = 1) => {
 	registerNewsletterEvents(session);
 	registerOutgoingMessages(session);
 	registerMessageActions(session);
+	// connect() resolves only after login. Publish first so /bot pair works.
+	state.waClient = client;
+	void client.connect().catch(() => {
+		if (!current()) return;
+		void sendControlMessage(
+			"WhatsApp could not connect. Check the pairing window and restart WA2DC.",
+		);
+		void stop().catch(storageFailure);
+	});
 	return client;
 };
 
-const actions = {
-	dispose: disposeSocketListeners,
-	async start() {
-		let baileyState = await storage.whatsappAuth();
-		let storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
-		let pairingCodeBrowserProfile =
-			await readWhatsAppPairingCodeBrowserProfile();
+async function startSession() {
+	let baileyState = await storage.whatsappAuth();
+	let storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
+	let pairingCodeBrowserProfile = await readWhatsAppPairingCodeBrowserProfile();
+	let currentWhatsAppBrowser = selectWhatsAppBrowserProfile({
+		creds: baileyState.state?.creds,
+		pairingCodeProfile: pairingCodeBrowserProfile,
+		storedProfile: storedBrowserProfile,
+	});
+	const currentBrowserProfile = serializeWhatsAppBrowserProfile(
+		currentWhatsAppBrowser,
+	);
+	if (
+		shouldResetWhatsAppAuthForBrowserProfile({
+			creds: baileyState.state?.creds,
+			storedProfile: storedBrowserProfile,
+			currentProfile: currentBrowserProfile,
+		})
+	) {
+		state.logger?.warn(
+			{
+				storedBrowserProfile,
+				currentBrowserProfile,
+			},
+			"WhatsApp browser profile changed; clearing WhatsApp auth state for a fresh pairing.",
+		);
+		await utils.whatsapp.deleteSession();
+		await utils.discord
+			.getControlChannel()
+			.then((channel) =>
+				channel?.send?.(
+					"WhatsApp browser profile changed in this update, so the saved WhatsApp session was reset. Please scan the new QR code or use `/bot pair` to pair again.",
+				),
+			)
+			.catch((err) => {
+				state.logger?.debug?.(
+					{ err },
+					"Failed to send WhatsApp browser profile reset notice.",
+				);
+			});
+		if (state.shutdownRequested) return;
+		baileyState = await storage.whatsappAuth();
+		storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
+		pairingCodeBrowserProfile = await readWhatsAppPairingCodeBrowserProfile();
 		currentWhatsAppBrowser = selectWhatsAppBrowserProfile({
 			creds: baileyState.state?.creds,
 			pairingCodeProfile: pairingCodeBrowserProfile,
 			storedProfile: storedBrowserProfile,
 		});
-		const currentBrowserProfile = serializeWhatsAppBrowserProfile(
-			currentWhatsAppBrowser,
-		);
-		if (
-			shouldResetWhatsAppAuthForBrowserProfile({
-				creds: baileyState.state?.creds,
-				storedProfile: storedBrowserProfile,
-				currentProfile: currentBrowserProfile,
-			})
-		) {
-			state.logger?.warn(
-				{
-					storedBrowserProfile,
-					currentBrowserProfile,
-				},
-				"WhatsApp browser profile changed; clearing WhatsApp auth state for a fresh pairing.",
-			);
-			await utils.whatsapp.deleteSession();
-			await utils.discord
-				.getControlChannel()
-				.then((channel) =>
-					channel?.send?.(
-						"WhatsApp browser profile changed in this update, so the saved WhatsApp session was reset. Please scan the new QR code or use `/bot pair` to pair again.",
-					),
-				)
-				.catch((err) => {
-					state.logger?.debug?.(
-						{ err },
-						"Failed to send WhatsApp browser profile reset notice.",
-					);
-				});
-			baileyState = await storage.whatsappAuth();
-			storedBrowserProfile = await readStoredWhatsAppBrowserProfile();
-			pairingCodeBrowserProfile = await readWhatsAppPairingCodeBrowserProfile();
-			currentWhatsAppBrowser = selectWhatsAppBrowserProfile({
-				creds: baileyState.state?.creds,
-				pairingCodeProfile: pairingCodeBrowserProfile,
-				storedProfile: storedBrowserProfile,
-			});
-		}
-		authState = baileyState.state;
-		saveState = baileyState.saveCreds;
-		state.waClient = await connectToWhatsApp();
+	}
+	return connectToWhatsApp(baileyState, currentWhatsAppBrowser);
+}
+
+let starting;
+const actions = {
+	destroy: destroyWhatsApp,
+	async start() {
+		if (state.shutdownRequested) return;
+		if (state.waClient && stops.has(state.waClient)) return state.waClient;
+		starting ??= startSession().finally(() => {
+			starting = null;
+		});
+		return starting;
 	},
 };
 

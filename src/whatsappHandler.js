@@ -62,7 +62,7 @@ const connectToWhatsApp = async (retry = 1) => {
 	const controlChannel = await utils.discord
 		.getControlChannel()
 		.catch(() => null);
-	const { version } = await getBaileysVersion();
+	const { version } = await getBaileysVersion(authState?.creds);
 	const sendControlMessage = async (message) => {
 		if (!controlChannel || state.shutdownRequested) {
 			return;
@@ -98,7 +98,7 @@ const connectToWhatsApp = async (retry = 1) => {
 	});
 
 	const client = createWhatsAppClient({
-		version,
+		...(version && { version }),
 		printQRInTerminal: false,
 		auth: authState,
 		logger: createStartupProbeBaileysLogger(state.logger),
@@ -171,7 +171,10 @@ const connectToWhatsApp = async (retry = 1) => {
 			const now = Date.now();
 			const previousWaConnection = state.waConnection || {};
 			const hasQr = Boolean(qr);
-			const shouldClearQr = connection === "close" || connection === "open";
+			const shouldClearQr =
+				connection === "close" ||
+				connection === "open" ||
+				connection === "connecting";
 			state.waConnection = {
 				...previousWaConnection,
 				browserProfile: serializeWhatsAppBrowserProfile(currentWhatsAppBrowser),
@@ -181,6 +184,11 @@ const connectToWhatsApp = async (retry = 1) => {
 					: shouldClearQr
 						? false
 						: Boolean(previousWaConnection.hasQr),
+				qrWindow: hasQr
+					? Symbol()
+					: shouldClearQr
+						? null
+						: previousWaConnection.qrWindow,
 				qrAt: hasQr ? now : shouldClearQr ? 0 : previousWaConnection.qrAt || 0,
 				registered:
 					authState?.creds?.registered ??

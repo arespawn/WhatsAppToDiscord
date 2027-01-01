@@ -7,6 +7,8 @@ import { UPDATE_VALIDATION_WINDOW_MS } from "../runnerLogic.js";
 import state from "../state.js";
 import storage from "../storage.js";
 
+import { isLinkedWhatsAppAuth } from "./reconnect.js";
+
 const WHATSAPP_BROWSER_PROFILE_STORAGE_KEY = "whatsapp-browser-profile";
 const WHATSAPP_BROWSER_PROFILE_HEALTHY_STORAGE_KEY =
 	"whatsapp-browser-profile-healthy";
@@ -59,17 +61,14 @@ export const selectWhatsAppBrowserProfile = ({
 		return resolveWhatsAppBrowserProfile(envValue);
 	}
 	if (
-		creds?.registered &&
+		isLinkedWhatsAppAuth(creds) &&
 		Array.isArray(storedProfile) &&
 		storedProfile.length
 	) {
 		return serializeWhatsAppBrowserProfile(storedProfile);
 	}
-	if (!creds?.registered && String(pairingCodeProfile || "").trim()) {
+	if (!isLinkedWhatsAppAuth(creds) && String(pairingCodeProfile || "").trim()) {
 		return resolveWhatsAppBrowserProfile(pairingCodeProfile);
-	}
-	if (!creds?.registered) {
-		return resolveWhatsAppBrowserProfile(DEFAULT_WHATSAPP_BROWSER_PROFILE);
 	}
 	return resolveWhatsAppBrowserProfile(DEFAULT_WHATSAPP_BROWSER_PROFILE);
 };

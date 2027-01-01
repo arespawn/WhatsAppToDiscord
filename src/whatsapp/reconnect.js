@@ -1,7 +1,10 @@
 import { DisconnectReason } from "baileys";
 
+export const isLinkedWhatsAppAuth = (creds) =>
+	Boolean(creds?.registered || (creds?.me?.id && creds.account));
+
 export const isPartialUnregisteredWhatsAppAuth = (creds = {}) => {
-	if (!creds || creds.registered === true || (creds.me?.id && creds.account)) {
+	if (!creds || isLinkedWhatsAppAuth(creds)) {
 		return false;
 	}
 	return Boolean(creds.me || creds.account);

@@ -12,7 +12,7 @@ Fixed SQL statements are prepared lazily and reused only for the lifetime of tha
 
 Each Baileys auth-key batch commits its writes and deletions in one SQLite transaction; failure rolls back the whole batch. The official Baileys store owns these writes. Preserve the claimed socket key store for live operations. Each message cache write and its pruning run in a single transaction. A pruning failure rolls back the write. Message-store capacity pruning calculates overflow inside the deletion statement, preserving oldest-first ordering and exact capacity without materializing a count result in JavaScript.
 
-A stream error carrying an `ack` with `class="status"` can receive Baileys' fallback code 500. WA2DC retries this disconnect with the existing SQLite credentials and keys. An actual logout still clears the session for pairing.
+Keep credentials on WhatsApp server errors, including 500. Stop and notify the operator for 403, 411 or 440. Only confirmed logout (401) or an expired, incomplete pairing should clear credentials during disconnect recovery. A linked device can have both an account and a device ID while registered is false.
 
 Table responsibilities:
 

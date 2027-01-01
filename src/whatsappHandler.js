@@ -41,6 +41,7 @@ import { registerNotifications } from "./whatsapp/notifications.js";
 import { registerOutgoingMessages } from "./whatsapp/outbound.js";
 import { createReactionEchoes } from "./whatsapp/reactionEchoes.js";
 import {
+	getBaileysStatusCode,
 	getReconnectDelayMs,
 	shouldResetPartialWhatsAppAuth,
 } from "./whatsapp/reconnect.js";
@@ -196,11 +197,11 @@ const connectToWhatsApp = async (retry = 1) => {
 
 				groupMetadataCache.clear();
 				const error = lastDisconnect?.error;
-				const statusCode = error?.output?.statusCode;
+				const statusCode = getBaileysStatusCode(error);
 				// Baileys also uses badSession as a fallback for uncoded stream errors.
 				const missedStatusAck =
 					statusCode === DisconnectReason.badSession &&
-					error.data?.tag === "ack" &&
+					error?.data?.tag === "ack" &&
 					error.data.attrs?.class === "status";
 				state.logger.warn(
 					{
@@ -209,7 +210,6 @@ const connectToWhatsApp = async (retry = 1) => {
 					"WhatsApp connection closed.",
 				);
 				if (
-					!missedStatusAck &&
 					shouldResetPartialWhatsAppAuth({
 						creds: client.authState?.creds || authState?.creds,
 						error: lastDisconnect?.error,
@@ -223,9 +223,15 @@ const connectToWhatsApp = async (retry = 1) => {
 					return;
 				}
 				if (
-					statusCode === DisconnectReason.loggedOut ||
-					(statusCode === DisconnectReason.badSession && !missedStatusAck)
+					statusCode === DisconnectReason.forbidden ||
+					statusCode === DisconnectReason.multideviceMismatch
 				) {
+					await sendControlMessage(
+						`WhatsApp refused this session (${statusCode}). Check the linked device before restarting. Your session was kept.`,
+					);
+					return;
+				}
+				if (statusCode === DisconnectReason.loggedOut) {
 					await sendControlMessage(
 						"WhatsApp session invalid. Please rescan the QR code.",
 					);

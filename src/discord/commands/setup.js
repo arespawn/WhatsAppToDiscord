@@ -3,7 +3,9 @@ import { getChatHostChannelId, isThreadChatLink } from "../../chatLinks.js";
 import { permissionReport } from "../../discordPermissions.js";
 import state from "../../state.js";
 import utils from "../../utils.js";
+import { isLinkedWhatsAppAuth } from "../../whatsapp/reconnect.js";
 import {
+	destroyWhatsApp,
 	PAIRING_CODE_BROWSER_PROFILE,
 	saveWhatsAppPairingCodeBrowserProfile,
 	WHATSAPP_BROWSER_PROFILE_ENV,
@@ -180,6 +182,14 @@ const setupCommands = {
 				if (!isWhatsAppPairingReady(client, ready.window))
 					return ctx.reply(
 						"WhatsApp pairing window changed. Wait for a fresh QR prompt.",
+					);
+				if (
+					!(await destroyWhatsApp(client)) ||
+					state.shutdownRequested ||
+					isLinkedWhatsAppAuth(client.authState?.creds)
+				)
+					return ctx.reply(
+						"WhatsApp pairing stopped. Check the saved session before restarting.",
 					);
 				await utils.whatsapp.deleteSession();
 				await requestSafeRestart(ctx, {

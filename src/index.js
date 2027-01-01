@@ -7,7 +7,6 @@ import pino from "pino";
 import pretty from "pino-pretty";
 import packageInfo from "../package.json" with { type: "json" };
 import { loadVoiceRuntime } from "./calls/audio.js";
-import { calls } from "./calls/bridge.js";
 import { checkRelayOffer } from "./calls/relayTransport.js";
 import { closeDiscordRestAgent } from "./clientFactories.js";
 import {
@@ -160,12 +159,7 @@ suppressSecretBearingDependencyConsoleLogs();
 			stopDownloadServer: () => utils.stopDownloadServer(),
 			cleanupDiscordUploadStaging: () =>
 				cleanupActiveWhatsAppDiscordMediaStaging({ logger: state.logger }),
-			endWhatsApp: async () => {
-				whatsappHandler.dispose(state.waClient);
-				await calls.detach();
-				return state.waClient?.end?.(new Error("Process shutting down"));
-			},
-			closeWhatsAppSocket: () => state.waClient?.ws?.close?.(),
+			endWhatsApp: () => whatsappHandler.destroy(),
 			onError(stage, error) {
 				state.logger.warn({ error, stage }, "Shutdown cleanup step failed");
 			},
@@ -183,7 +177,11 @@ suppressSecretBearingDependencyConsoleLogs();
 			await closeDiscordRestAgent();
 		},
 		finalSave: () => persistenceShutdown.save(),
-		closePersistence: () => persistenceShutdown.close(),
+		closePersistence: async () => {
+			// A bounded quiesce stage may have timed out with saves still in flight.
+			await whatsappHandler.destroy();
+			await persistenceShutdown.close();
+		},
 		onStageError(stage, error) {
 			state.logger.error(
 				{ error, stage },
@@ -294,7 +292,7 @@ suppressSecretBearingDependencyConsoleLogs();
 	state.logger.info("Loaded last messages.");
 	if (shutdownController.isShuttingDown()) return;
 	autoSaver = setInterval(
-		() => storage.save(),
+		() => !state.shutdownRequested && storage.save(),
 		state.settings.autoSaveInterval * 1000,
 	);
 	state.logger.info("Changed auto save interval.");

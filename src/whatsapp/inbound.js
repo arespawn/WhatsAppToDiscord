@@ -6,7 +6,7 @@ import {
 	WAMessageStatus,
 	WAMessageStubType,
 } from "baileys";
-import { directUser } from "../internal/directUser.js";
+import { directUser, localAlias } from "../internal/directUser.js";
 import messageStore from "../messageStore.js";
 import {
 	getNewsletterAckError,
@@ -79,7 +79,7 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 	}
 	// Purge synchronously, ahead of any queued media, alias or Discord work.
 	// The store returns all known addresses and newsletter IDs for the row.
-	function purge(key) {
+	function purge(key, resolve = true) {
 		if (!key?.remoteJid || !key.id) return;
 		let keys = [];
 		try {
@@ -94,11 +94,25 @@ function registerIncomingMessages({ client, onEvent, echoes }) {
 		)
 			keys = [...keys, key];
 		evict(keys);
+		if (resolve && directUser(key.remoteJid))
+			return localAlias(client, key.remoteJid)
+				.then((alias) => {
+					if (alias && state.waClient === client)
+						purge({ ...key, remoteJid: alias }, false);
+				})
+				.catch(failed);
 	}
-	function clear(request) {
+	function clear(request, resolve = true) {
 		if (!request?.id) return;
 		try {
 			evict(messageStore.clearChat(request));
+			if (resolve && directUser(request.id))
+				return localAlias(client, request.id)
+					.then((alias) => {
+						if (alias && state.waClient === client)
+							clear({ ...request, id: alias }, false);
+					})
+					.catch(failed);
 		} catch {
 			failed();
 		}

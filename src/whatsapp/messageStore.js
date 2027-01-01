@@ -82,6 +82,7 @@ const getStoredMessageWithJidFallback = async (key = {}) => {
 			return null;
 		return row;
 	};
+	if (deleted({ ...key, remoteJid: chat })) return null;
 	const exact = lookup(chat);
 	if (exact) return exact;
 	const alias = await localAlias(state.waClient, chat);

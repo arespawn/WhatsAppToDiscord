@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openSqliteAuthStore } from "baileys";
 import { initialize, protectFile, recovery } from "../auth/sqliteAuthState.js";
+import { addresses, convertRow, lookup, putRow } from "./messageCodec.js";
 
 const AUTH = "baileys-store-v1";
 const FORMAT = "unified-v2";
@@ -141,7 +142,7 @@ function copyApp(source, db, reset, logger) {
 	if (!reset) {
 		const cache = source._db
 			.prepare(
-				"SELECT * FROM message_store WHERE expires_at>? ORDER BY updated_at DESC LIMIT 10000",
+				"SELECT * FROM (SELECT * FROM message_store WHERE expires_at>? ORDER BY updated_at DESC LIMIT 10000) ORDER BY updated_at ASC",
 			)
 			.iterate(Date.now());
 		for (;;) {
@@ -154,24 +155,33 @@ function copyApp(source, db, reset, logger) {
 			if (!batch.length) break;
 			db.transaction(() => {
 				for (const row of batch) {
-					let data;
+					let converted;
 					try {
-						data = source._decodeStoredValue(row.value);
-						const msg = JSON.parse(data);
-						if (
-							!msg?.key?.id ||
-							!msg.key.remoteJid ||
-							row.cache_key !== `${msg.key.remoteJid}|${msg.key.id}`
-						)
-							throw recovery();
+						converted = convertRow(row, source._decodeStoredValue(row.value));
 					} catch {
 						skipped++;
 						continue;
 					}
-					db.setMessageStore(row.cache_key, data, row.expires_at);
+					const { msg, encoded, expiry } = converted;
+					if (expiry <= Date.now()) continue;
+					// A beta.5 newsletter may have two copies. Retain the local key
+					// and make the server key an alias regardless of insertion order.
+					if (
+						addresses(msg).length === 1 &&
+						db
+							._prepare(
+								"SELECT 1 FROM wa2dc_message_aliases WHERE chat=? AND id=? AND cache_key<>?",
+							)
+							.get(msg.key.remoteJid, msg.key.id, lookup(msg.key))
+					)
+						continue;
+					for (const alias of addresses(msg).slice(1))
+						db._prepare("DELETE FROM wa2dc_messages WHERE cache_key=?").run(
+							lookup(alias),
+						);
+					const key = putRow(db, msg, encoded, expiry, row.updated_at);
 					check(
-						db.getMessageStore(row.cache_key)?.value === data ||
-							row.expires_at <= Date.now(),
+						db.getMessageStore(key)?.value === encoded || expiry <= Date.now(),
 					);
 				}
 			});

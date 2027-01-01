@@ -269,6 +269,19 @@ const sqliteStore = {
         expires_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE wa2dc_message_aliases (
+        chat TEXT NOT NULL, id TEXT NOT NULL, direction INTEGER NOT NULL,
+        cache_key TEXT NOT NULL REFERENCES wa2dc_messages(cache_key) ON DELETE CASCADE,
+        stamp INTEGER NOT NULL, starred INTEGER NOT NULL,
+        PRIMARY KEY(chat,id,direction)
+      );
+      CREATE INDEX wa2dc_alias_parent ON wa2dc_message_aliases(cache_key);
+      CREATE TABLE wa2dc_deletions (
+        chat TEXT NOT NULL, id TEXT NOT NULL, direction INTEGER NOT NULL,
+        cutoff INTEGER NOT NULL, expires INTEGER NOT NULL,
+        PRIMARY KEY(chat,id,direction)
+      );
+      CREATE INDEX wa2dc_delete_expiry ON wa2dc_deletions(expires);
       CREATE INDEX idx_wa2dc_messages_expires_at ON wa2dc_messages(expires_at);
       CREATE INDEX idx_wa2dc_messages_updated_at ON wa2dc_messages(updated_at);
 `);
@@ -281,6 +294,7 @@ const sqliteStore = {
 	},
 
 	closeFile() {
+		this._messageState = null;
 		this._db?.close();
 		this._db = null;
 		this._statements.clear();
@@ -345,6 +359,8 @@ const sqliteStore = {
 
 	resetAccountCache() {
 		this.clearMessageStore();
+		this._db.exec("DELETE FROM wa2dc_deletions");
+		this._messageState = null;
 		this._db.exec(
 			"DELETE FROM wa2dc_app_state WHERE key IN ('lastMessages','lastTimestamp','callReplies')",
 		);
@@ -507,8 +523,7 @@ const sqliteStore = {
 		};
 	},
 
-	setMessageStore(cacheKey, value, expiresAt) {
-		const now = Date.now();
+	setMessageStore(cacheKey, value, expiresAt, now = Date.now()) {
 		this._prepare(`
       INSERT INTO wa2dc_messages (cache_key, value, expires_at, updated_at)
       VALUES (?, ?, ?, ?)

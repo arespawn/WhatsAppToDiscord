@@ -1,7 +1,7 @@
 import { DisconnectReason } from "baileys";
 
 export const isPartialUnregisteredWhatsAppAuth = (creds = {}) => {
-	if (!creds || creds.registered === true) {
+	if (!creds || creds.registered === true || (creds.me?.id && creds.account)) {
 		return false;
 	}
 	return Boolean(creds.me || creds.account);
@@ -18,14 +18,6 @@ const shouldResetPartialWhatsAppAuth = ({ creds, error } = {}) => {
 		return false;
 	}
 	const statusCode = getBaileysStatusCode(error);
-	if (
-		statusCode === DisconnectReason.loggedOut ||
-		statusCode === DisconnectReason.badSession ||
-		statusCode === DisconnectReason.forbidden ||
-		statusCode === DisconnectReason.multideviceMismatch
-	) {
-		return true;
-	}
 	return (
 		statusCode === DisconnectReason.timedOut &&
 		getDisconnectMessage(error).includes("QR refs attempts ended")

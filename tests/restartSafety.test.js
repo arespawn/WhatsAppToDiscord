@@ -464,7 +464,6 @@ test("QR ref timeout clears stale partial WhatsApp auth before reconnecting", as
 			creds: {
 				registered: false,
 				me: { id: "123@s.whatsapp.net" },
-				account: { details: "present" },
 			},
 		};
 		const error = new Error("QR refs attempts ended");
@@ -590,12 +589,16 @@ test("disconnect recovery distinguishes missed status acknowledgments from inval
 			false,
 		],
 		["explicit logout", true, 401, undefined, true],
+		["linked QR session", false, 500, undefined, false],
+		["forbidden", true, 403, undefined, false],
+		["device mismatch", false, 411, undefined, false],
+		["replaced", true, 440, undefined, false],
 		[
 			"unrelated ack",
 			true,
 			500,
 			{ tag: "ack", attrs: { class: "message" } },
-			true,
+			false,
 		],
 	]) {
 		await t.test(name, async (t) => {
@@ -632,15 +635,20 @@ test("disconnect recovery distinguishes missed status acknowledgments from inval
 				connection: "close",
 				lastDisconnect: { error },
 			});
+			if ([403, 411, 440].includes(statusCode)) {
+				await t.waitFor(() => assert.equal(messages.length, 1));
+				assert.equal(clients.length, 1);
+				assert.equal(deleteSession.mock.callCount(), 0);
+				assert.match(messages[0], /refused|took over/);
+				return;
+			}
 			await t.waitFor(() => assert.equal(clients.length, 2));
 			assert.equal(deleteSession.mock.callCount(), expectReset ? 1 : 0);
 			if (expectReset) {
 				assert.match(messages.join("\n"), /rescan the QR code/);
 			} else {
 				assert.equal(clients[1].authState, auth);
-				assert.deepEqual(messages, [
-					"WhatsApp connection failed (missed status acknowledgment). Trying to reconnect! Retry #1",
-				]);
+				assert.match(messages.join("\n"), /Trying to reconnect/);
 			}
 		});
 	}

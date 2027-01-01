@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.7.0-beta.6](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.5...v2.7.0-beta.6) (2027-01-01)
+
+
+### Features
+
+* keep edits and polls in sync and forget deleted messages ([#434](https://github.com/arespawn/WhatsAppToDiscord/issues/434)) ([@arespawn](https://github.com/arespawn)) ([336edf6](https://github.com/arespawn/WhatsAppToDiscord/commit/336edf68f23b28cac7a4cca4196d7d510bd37158))
+* manage WhatsApp reconnects and call cleanup on one Baileys socket ([#435](https://github.com/arespawn/WhatsAppToDiscord/issues/435)) ([@arespawn](https://github.com/arespawn)) ([498d37a](https://github.com/arespawn/WhatsAppToDiscord/commit/498d37a516bef97f7f18214656bb114a5bb4ed7e))
+* share the Baileys database and verify the upgrade offline ([#431](https://github.com/arespawn/WhatsAppToDiscord/issues/431)) ([@arespawn](https://github.com/arespawn)) ([b1e3e97](https://github.com/arespawn/WhatsAppToDiscord/commit/b1e3e97418f65a64913d0ec1039b93cbd0e66a9d))
+
+
+### Bug Fixes
+
+* guard SQLite recovery and exercise upgrades on a persistent Docker volume ([#436](https://github.com/arespawn/WhatsAppToDiscord/issues/436)) ([@arespawn](https://github.com/arespawn)) ([b816697](https://github.com/arespawn/WhatsAppToDiscord/commit/b816697919f2dfb758b1d11117455b33a587a74b))
+* keep linked WhatsApp sessions on temporary errors ([#429](https://github.com/arespawn/WhatsAppToDiscord/issues/429)) ([@arespawn](https://github.com/arespawn)) ([7689a6a](https://github.com/arespawn/WhatsAppToDiscord/commit/7689a6afbb1777a72b353e1e706353a91dd0b827))
+* make WhatsApp retries safer and flag rejected sends on Discord ([#437](https://github.com/arespawn/WhatsAppToDiscord/issues/437)) ([@arespawn](https://github.com/arespawn)) ([5913b2f](https://github.com/arespawn/WhatsAppToDiscord/commit/5913b2fb10b8adad01687759abd276798cfcbb1e))
+* use bundled versions for linked devices and require a current QR for phone pairing ([#432](https://github.com/arespawn/WhatsAppToDiscord/issues/432)) ([@arespawn](https://github.com/arespawn)) ([c4c73b0](https://github.com/arespawn/WhatsAppToDiscord/commit/c4c73b070a3f2c383b858ded6026dcc48375d740))
+* verify WhatsApp media, batch group refreshes and match exact account IDs ([#433](https://github.com/arespawn/WhatsAppToDiscord/issues/433)) ([@arespawn](https://github.com/arespawn)) ([8f8e076](https://github.com/arespawn/WhatsAppToDiscord/commit/8f8e07689d2688e0fa05c739c528dfe4e329681e))
+
 ## [2.7.0-beta.5](https://github.com/arespawn/WhatsAppToDiscord/compare/v2.7.0-beta.4...v2.7.0-beta.5) (2027-01-01)
 
 
